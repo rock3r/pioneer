@@ -17,7 +17,7 @@ Verified on 2026-07-23 unless the row states otherwise:
 Run the repeatable native battery with:
 
 ```bash
-npm run sandbox:smoke
+pnpm sandbox:smoke
 ```
 
 The smoke test uses harmless disposable files. It checks read-only access to `.idea` and `.vscode`, source immutability, outside content and leaf-metadata denial, scratch writes, mediated public egress, and direct-loopback denial. Pioneer does not deny specific filenames or editor directories.
@@ -51,7 +51,7 @@ All required Bubblewrap options exist in 0.2.0 (2017). The newest is `--cap-drop
 
 Pioneer does not probe the Bubblewrap version. Distribution `bwrap` packages provide the required options. The platform table records tested versions without setting a minimum.
 
-`npm run sandbox:smoke` checks process containment separately on each platform.
+`pnpm sandbox:smoke` checks process containment separately on each platform.
 
 On Linux, Bubblewrap runs as PID 1 in a `--unshare-pid` namespace. After the actor exits, the kernel destroys all remaining namespace processes and closes inherited pipes. A leaked descendant therefore produces a clean exit without a containment diagnostic.
 
@@ -104,12 +104,12 @@ Repeat `--allow-host` and `--block-host` for exact names, wildcard subdomains, I
 ## Prepare and run a battery
 
 ```bash
-npm run pioneer -- eval prepare \
+pnpm pioneer eval prepare \
   --skill /path/to/skill \
   --evals /path/to/skill/evals/evals.json \
   --output /path/to/new-eval-battery
 
-npm run pioneer -- eval run \
+pnpm pioneer eval run \
   --run-dir /path/to/battery/actor-runs/eval-1/with-skill \
   --runtime-read /absolute/path/to/a/required/tool-runtime \
   --deny-read-probe /path/to/controller/answer-key \
@@ -203,24 +203,24 @@ If a staged copy fails the second scan, Pioneer removes it and stops. The partia
 macOS needs no privileged setup:
 
 ```bash
-npm run pioneer -- doctor
-npm run sandbox:smoke
+pnpm pioneer doctor
+pnpm sandbox:smoke
 ```
 
 On Linux, install Bubblewrap. All releases from 0.2.0 provide the required options. The project already requires Node:
 
 ```bash
 sudo apt-get install bubblewrap
-npm run pioneer -- doctor
-npm run sandbox:smoke
+pnpm pioneer doctor
+pnpm sandbox:smoke
 ```
 
 Bubblewrap normally needs no administrator privileges. Ubuntu 24.04+ can restrict unprivileged user namespaces through AppArmor. Keep that global restriction. Install the narrow project profile:
 
 ```bash
-npm run build
+pnpm build
 sudo node dist/review-cli.js eval install-linux
-npm run pioneer -- doctor
+pnpm pioneer doctor
 ```
 
 The installer copies only `/usr/bin/bwrap` to `/usr/local/libexec/pioneer/bwrap` and sets root ownership and mode 0755. It loads an AppArmor profile granting `userns` only to that executable. It adds no seccomp helper or package-owned compatibility directory and changes no global sysctl.
@@ -238,4 +238,4 @@ Eval `doctor` reports unsupported. `run` stops before launching an actor or chan
 
 The native smoke runs a provider-free disposable actor through `runEvalCommand`. It covers bare executable resolution, the production path, native policy, isolated Pi credential-lock creation, and output propagation. Live provider acceptance is a separate operator-controlled check.
 
-`npm run test:e2e` drives the built CLI against a scripted Pi installation without credentials. It covers fixture staging, actor listing, credential locks, work-log stages, startup flags, process-tree timeout, fail-closed Pi/model preflight, and controller-material denial.
+`pnpm test:e2e` drives the built CLI against a scripted Pi installation without credentials. It covers fixture staging, actor listing, credential locks, work-log stages, startup flags, process-tree timeout, fail-closed Pi/model preflight, and controller-material denial.

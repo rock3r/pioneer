@@ -30,11 +30,11 @@ For every Pioneer release:
 2. Compare Pi's release notes and source changes from the previous `testedMaximum` through that version.
    Check CLI parsing, RPC events, model-list output, configuration layout, project trust, thinking levels, and session/startup flags.
 3. Update `testedMaximum` in `pi-compatibility.json` to the exact newest version reviewed.
-4. Update the two endpoint versions in `.github/workflows/ci.yml` and `.github/workflows/release.yml`. `npm run release:verify` fails if either workflow drifts from the policy.
+4. Update the two endpoint versions in `.github/workflows/ci.yml` and `.github/workflows/release.yml`. `pnpm release:verify` fails if either workflow drifts from the policy.
 5. Run the compatibility smoke against both endpoints. The smoke verifies version output, every required CLI option, every required thinking level, offline model enumeration, and Pioneer's readiness behavior.
 6. Run a real sandboxed review with the newest endpoint on macOS and Linux as part of the normal release validation.
 
-`npm run pi:compat:latest` queries the official npm registry. It fails unless `testedMaximum` equals `latest`. Tagged releases run this check before publication. Maintainers must review and test each new Pi release before publishing Pioneer.
+`pnpm pi:compat:latest` queries the official npm registry. It fails unless `testedMaximum` equals `latest`. Tagged releases run this check before publication. Maintainers must review and test each new Pi release before publishing Pioneer.
 
 The minimum should move only when Pioneer intentionally adopts a newer required capability or stops supporting an old Pi contract. To lower it, prove every required capability against that exact released tag and add the endpoint to the matrix first.
 

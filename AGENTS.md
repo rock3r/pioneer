@@ -44,7 +44,7 @@ For behavior changes:
 2. Run the targeted test and confirm the expected failure.
 3. Implement the smallest production change.
 4. Re-run the targeted test.
-5. Run `npm run check` before handoff.
+5. Run `pnpm run check` before handoff.
 
 Do not weaken lint, type, test, or coverage rules to make a change pass.
 
@@ -79,13 +79,13 @@ The required automated review gate is the Codex review bot on the current PR hea
 ## Quick reference
 
 ```bash
-npm ci
-npm run lint
-npm run typecheck
-npm test
-npm run test:e2e
-npm run build
-npm run check
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm test:e2e
+pnpm build
+pnpm check
 ```
 
 ## Local skills

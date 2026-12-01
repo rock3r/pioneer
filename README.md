@@ -47,9 +47,10 @@ pi # use /login to configure a provider
 
 # From a trusted Pioneer checkout:
 cd pioneer
-npm ci --ignore-scripts
-npm run build
-npm link
+corepack enable
+pnpm install --frozen-lockfile
+pnpm build
+pnpm link --global
 pioneer doctor
 pioneer models
 ```
@@ -135,10 +136,13 @@ If the agent has no skill system, add [`SKILL.md`](plugins/pioneer/skills/pionee
 
 ## Development
 
+Use pnpm 10 for the source checkout. Installs block dependency lifecycle scripts by default.
+
 ```bash
-npm ci
-npm run check
-npm run sandbox:smoke
+corepack enable
+pnpm install --frozen-lockfile
+pnpm check
+pnpm sandbox:smoke
 ```
 
 Continuous integration (CI) runs quality and packed-artifact checks on macOS, Linux, and Windows. macOS and Linux also test their native sandboxes. Windows checks that unsupported evals fail closed. Tagged releases must pass the same checks before publication of the tested tarball. See [Releasing](docs/RELEASING.md).

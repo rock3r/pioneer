@@ -36,5 +36,5 @@
 
 - Prefer Node standard-library APIs for process and filesystem fundamentals.
 - Add a dependency only when it reduces a specific protocol, schema, or compatibility risk.
-- Commit `package-lock.json` and use `npm ci` in CI.
-- Disable dependency lifecycle scripts in continuous integration (CI). Allow an exception only for a proven requirement with a documented risk.
+- Commit `pnpm-lock.yaml` and use `pnpm install --frozen-lockfile` in CI.
+- Keep pnpm 10's default of blocking dependency lifecycle scripts. Allowlist a package in `onlyBuiltDependencies` only for a proven requirement with a documented risk.

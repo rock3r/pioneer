@@ -111,4 +111,39 @@ describe("Pioneer distribution identity", () => {
     expect(releasing).toContain("retains `WINDOWS_STRICT_ISOLATION_UNAVAILABLE`");
     expect(releasing).toContain("rejects `PI_NOT_FOUND` or `PI_LAUNCHER_UNSAFE` regressions");
   });
+
+  it("pins pnpm 10 for development installs without constraining npm consumers", async () => {
+    const packageManifest = await readJson("package.json");
+    expect(packageManifest.packageManager).toMatch(/^pnpm@10\.\d+\.\d+$/);
+    expect(packageManifest.engines).toEqual({ node: ">=22.19.0" });
+    expect(packageManifest.files).not.toContain("pnpm-lock.yaml");
+    expect(packageManifest.files).not.toContain("pnpm-workspace.yaml");
+    await access("pnpm-lock.yaml");
+    await expect(access("package-lock.json")).rejects.toMatchObject({ code: "ENOENT" });
+
+    const workspace = await readFile("pnpm-workspace.yaml", "utf8");
+    expect(workspace).toMatch(/onlyBuiltDependencies:\s*\[\]/);
+
+    for (const workflow of [
+      ".github/workflows/ci.yml",
+      ".github/workflows/release.yml",
+      ".github/workflows/deep-review.yml",
+    ]) {
+      const source = await readFile(workflow, "utf8");
+      expect(source).toContain("pnpm/action-setup");
+      expect(source).toContain("cache: pnpm");
+      expect(source).toContain("pnpm install --frozen-lockfile");
+      expect(source).not.toContain("npm ci");
+      expect(source).not.toContain("cache: npm");
+    }
+
+    const release = await readFile(".github/workflows/release.yml", "utf8");
+    expect(release).toContain("npm pack --pack-destination release");
+    expect(release).toContain("npm publish ./release/*.tgz --access public");
+    expect(release).toContain("pnpm run pi:compat:latest");
+    expect(release).not.toContain("pnpm run pi:compat:smoke --");
+    expect(release).not.toContain("pnpm run release:verify --");
+    const ci = await readFile(".github/workflows/ci.yml", "utf8");
+    expect(ci).not.toContain("pnpm run pi:compat:smoke --");
+  });
 });

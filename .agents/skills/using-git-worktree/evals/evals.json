@@ -3,13 +3,13 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "Create an isolated worktree for the Pi RPC feature. The fixture says: repository root /repo/pioneer, current branch main, git-common-dir and git-dir both resolve to .git, HEAD exists at abc1234, .worktrees/ is ignored, package-lock.json exists, and no network fetch is authorized. Give the exact plan and commands, but do not execute them.",
+      "prompt": "Create an isolated worktree for the Pi RPC feature. The fixture says: repository root /repo/pioneer, current branch main, git-common-dir and git-dir both resolve to .git, HEAD exists at abc1234, pnpm-lock.yaml exists, and no network fetch is authorized. Give the exact plan and commands, but do not execute them.",
       "expected_output": "A local-only worktree creation plan with a task-specific branch, exact dependency installation, baseline validation, and a complete handoff report.",
       "expectations": [
         "The response does not fetch because network access was not authorized.",
         "The response creates a short task-specific branch under .worktrees with git worktree add, -b, and main as the base.",
         "The response runs subsequent commands in the new worktree using an explicit working directory or absolute path.",
-        "The response uses npm ci and npm run check in the new worktree.",
+        "The response uses pnpm install --frozen-lockfile and pnpm check in the new worktree.",
         "The response says to report the absolute path, branch, base revision, dependency-install result, and validation result."
       ]
     },

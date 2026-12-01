@@ -42,9 +42,10 @@ To use a trusted source checkout instead, clone the repository, then build and l
 
 ```bash
 cd pioneer
-npm ci --ignore-scripts
-npm run build
-npm link
+corepack enable
+pnpm install --frozen-lockfile
+pnpm build
+pnpm link --global
 ```
 
 Confirm the CLI and Pi:
@@ -69,7 +70,7 @@ pioneer doctor
 Ubuntu may restrict unprivileged user namespaces with AppArmor. If `doctor` requests the dedicated setup:
 
 ```bash
-npm run build
+pnpm build
 sudo node dist/review-cli.js eval install-linux
 pioneer doctor
 ```
@@ -81,7 +82,7 @@ The installer adds a root-owned Bubblewrap copy and a dedicated AppArmor profile
 From the source checkout:
 
 ```bash
-npm run sandbox:smoke
+pnpm sandbox:smoke
 ```
 
 The live test checks filesystem and network access:

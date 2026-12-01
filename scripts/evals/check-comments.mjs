@@ -21,7 +21,7 @@ const USAGE = `Usage:
 The default validates the synthetic corpus against the built extractor locally.
 Live mode sends only the built-in synthetic patches and scopes to the selected provider.
 Pi uses your configured provider. Pass a qualified --model PROVIDER/MODEL.
-Build Pioneer first with npm run build.`;
+Build Pioneer first with pnpm run build.`;
 
 export function parseOptions(args) {
   let values;
@@ -278,7 +278,7 @@ async function inspectBuiltCorpus(cases) {
     ({ extractDiffComments } = await import("../../dist/check-comments/extract.js"));
     ({ PIONEER_VERSION: cliVersion } = await import("../../dist/package-metadata.js"));
   } catch {
-    throw new Error("Build Pioneer with npm run build before running the check-comments eval.");
+    throw new Error("Build Pioneer with pnpm run build before running the check-comments eval.");
   }
   for (const entry of cases) {
     const comments = extractDiffComments(entry.diff);

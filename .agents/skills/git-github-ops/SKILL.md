@@ -19,7 +19,7 @@ description: Handle pioneer Git and GitHub mutations safely and non-interactivel
 3. Derive commit and PR text from the actual diff. If diff content is unavailable, keep every change description and title as an explicit placeholder; a filename alone is not evidence of what changed.
 4. Use non-interactive Git and `gh` commands with explicit repository, branch, and PR targets. Keep any target not supplied or inspected—including the pull-request base branch—as an explicit placeholder.
 5. Put multiline commit, PR, issue, or review text in a temporary file and pass it with `-F` or `--body-file`.
-6. Run `npm run check` before push or PR creation unless the user explicitly narrows validation. In a command plan, show the validation command before push and PR commands; do not merely claim it in drafted text.
+6. Run `pnpm check` before push or PR creation unless the user explicitly narrows validation. In a command plan, show the validation command before push and PR commands; do not merely claim it in drafted text.
 7. Confirm CI and unresolved review state before calling work ready to merge.
 
 ## Commit text

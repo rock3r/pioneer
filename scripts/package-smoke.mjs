@@ -10,11 +10,22 @@ function run(command, args, options = {}) {
   return result;
 }
 
+function isPnpmCli(execPath) {
+  return /(^|[\\/])pnpm([\\/]|$)|pnpm\.cjs$|pnpm\.exe$/i.test(execPath);
+}
+
 function runNpm(args, options = {}) {
+  // The smoke tests the published npm tarball as consumers install it. When this
+  // script is launched with `pnpm run`, npm_execpath points at pnpm and must not
+  // be reused for pack or install.
   const npmExecPath = process.env.npm_execpath;
-  return npmExecPath
-    ? run(process.execPath, [npmExecPath, ...args], options)
-    : run("npm", args, options);
+  const useBundledNpm = Boolean(npmExecPath) && !isPnpmCli(npmExecPath);
+  const env = { ...(options.env ?? process.env) };
+  if (!useBundledNpm) delete env.npm_execpath;
+  const spawnOptions = { ...options, env };
+  return useBundledNpm
+    ? run(process.execPath, [npmExecPath, ...args], spawnOptions)
+    : run("npm", args, spawnOptions);
 }
 
 function environmentWithPath(value) {
@@ -57,8 +68,9 @@ async function findTarball(candidate) {
 const root = await mkdtemp(path.join(os.tmpdir(), "pioneer-package-smoke-"));
 try {
   let tarball;
-  if (process.argv[2]) {
-    tarball = await findTarball(process.argv[2]);
+  const packArg = process.argv.slice(2).find((arg) => arg !== "--");
+  if (packArg) {
+    tarball = await findTarball(packArg);
   } else {
     const packed = runNpm(["pack", "--silent", "--pack-destination", root], {
       cwd: process.cwd(),
