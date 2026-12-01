@@ -10,7 +10,7 @@ function run(command, args, options = {}) {
 }
 
 const policy = JSON.parse(await readFile("pi-compatibility.json", "utf8"));
-const expectedVersion = process.argv[2];
+const expectedVersion = process.argv.slice(2).find((arg) => arg !== "--");
 if (![policy.minimum, policy.testedMaximum].includes(expectedVersion)) {
   throw new Error(
     `Expected one compatibility endpoint (${policy.minimum} or ${policy.testedMaximum}), got ${expectedVersion ?? "<missing>"}`,

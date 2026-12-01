@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "local_gate": "npm run check",
+  "local_gate": "pnpm check",
   "required_checks": [
     "native sandbox (macos-latest)",
     "native sandbox (ubuntu-latest)",

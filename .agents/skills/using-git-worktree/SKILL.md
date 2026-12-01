@@ -36,8 +36,8 @@ git worktree add .worktrees/<branch-name> -b <branch-name> <base-branch>
 ```
 
 5. Run all subsequent commands with the worktree as the working directory or with explicit absolute paths.
-6. Install exact dependencies with `npm ci`.
-7. Run `npm run check` to establish a clean baseline before task edits.
+6. Install exact dependencies with `pnpm install --frozen-lockfile`.
+7. Run `pnpm check` to establish a clean baseline before task edits.
 
 If dependency installation or the baseline fails, stop task implementation, report the failure as pre-existing, and ask whether to investigate or proceed. Do not blur it with task changes.
 

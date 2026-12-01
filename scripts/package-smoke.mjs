@@ -3,6 +3,7 @@ import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { resolveNpmCli } from "../dist/update-check.js";
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", shell: false, ...options });
@@ -11,10 +12,12 @@ function run(command, args, options = {}) {
 }
 
 function runNpm(args, options = {}) {
-  const npmExecPath = process.env.npm_execpath;
-  return npmExecPath
-    ? run(process.execPath, [npmExecPath, ...args], options)
-    : run("npm", args, options);
+  // The smoke tests the published npm tarball as consumers install it. Launch npm
+  // through Node and npm-cli.js so Windows can run this under `pnpm run` without
+  // spawning npm.cmd (shell: false cannot launch that shim).
+  const env = { ...(options.env ?? process.env) };
+  delete env.npm_execpath;
+  return run(process.execPath, [resolveNpmCli(), ...args], { ...options, env });
 }
 
 function environmentWithPath(value) {
@@ -57,8 +60,9 @@ async function findTarball(candidate) {
 const root = await mkdtemp(path.join(os.tmpdir(), "pioneer-package-smoke-"));
 try {
   let tarball;
-  if (process.argv[2]) {
-    tarball = await findTarball(process.argv[2]);
+  const packArg = process.argv.slice(2).find((arg) => arg !== "--");
+  if (packArg) {
+    tarball = await findTarball(packArg);
   } else {
     const packed = runNpm(["pack", "--silent", "--pack-destination", root], {
       cwd: process.cwd(),

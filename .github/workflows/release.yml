@@ -18,15 +18,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run check
-      - run: npm run release:verify -- ${{ github.ref_name }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm run release:verify ${{ github.ref_name }}
       - if: runner.os == 'Windows'
-        run: npm run windows:smoke
+        run: pnpm run windows:smoke
 
   pi-compatibility:
     name: release Pi compatibility (${{ matrix.pi }})
@@ -37,15 +38,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run pi:compat:latest
-      - run: npm run build
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run pi:compat:latest
+      - run: pnpm run build
       - run: npm install --global @earendil-works/pi-coding-agent@${{ matrix.pi }}
-      - run: npm run pi:compat:smoke -- ${{ matrix.pi }}
+      - run: pnpm run pi:compat:smoke ${{ matrix.pi }}
 
   native-sandbox:
     name: release sandbox (${{ matrix.os }})
@@ -56,11 +58,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --ignore-scripts
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: Install Linux sandbox prerequisites
         if: runner.os == 'Linux'
         timeout-minutes: 18
@@ -68,16 +71,16 @@ jobs:
       - name: Install narrow Ubuntu AppArmor profile when required
         if: runner.os == 'Linux'
         run: |
-          npm run build --silent
+          pnpm --silent run build
           if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = "1" ]; then
             sudo node dist/review-cli.js eval install-linux
           fi
-      - run: npm run sandbox:smoke
+      - run: pnpm run sandbox:smoke
       - name: Test installed Pi extension isolation
         run: |
           for version in 0.80.6 1.7.0; do
             npm install --global @earendil-works/pi-coding-agent@"$version"
-            npx vitest run test/pi-extension-integration.test.ts
+            pnpm exec vitest run test/pi-extension-integration.test.ts
           done
         env:
           PIONEER_PI_EXTENSION_INTEGRATION: "1"
@@ -88,11 +91,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --ignore-scripts
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: mkdir release
       - run: npm pack --pack-destination release
       - uses: actions/upload-artifact@v4
@@ -114,7 +118,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-          cache: npm
+          package-manager-cache: false
       - uses: actions/download-artifact@v4
         with:
           name: npm-package

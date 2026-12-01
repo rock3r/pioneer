@@ -7,7 +7,7 @@ const codexManifest = await readJson("plugins/pioneer/.codex-plugin/plugin.json"
 const claudeManifest = await readJson("plugins/pioneer/.claude-plugin/plugin.json");
 const piCompatibility = await readJson("pi-compatibility.json");
 const expectedTag = `v${packageManifest.version}`;
-const actualTag = process.argv[2] ?? process.env.GITHUB_REF_NAME;
+const actualTag = process.argv.slice(2).find((arg) => arg !== "--") ?? process.env.GITHUB_REF_NAME;
 const expectedPluginName = "pioneer";
 const codexSkillsPath = "plugins/pioneer/skills";
 const claudeSkillsPath = "plugins/pioneer/skills";
@@ -34,7 +34,7 @@ for (const endpoint of [piCompatibility.minimum, piCompatibility.testedMaximum])
     throw new Error(`Pi compatibility endpoint ${endpoint} must be tested in CI and releases`);
   }
 }
-if (!releaseWorkflow.includes("npm run pi:compat:latest")) {
+if (!releaseWorkflow.includes("pnpm run pi:compat:latest")) {
   throw new Error("release workflow must verify the current upstream Pi version");
 }
 

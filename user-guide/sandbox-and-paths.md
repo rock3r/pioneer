@@ -85,7 +85,7 @@ Strict eval actors are unsupported on Windows and fail closed. The technical rec
 From the source checkout, run:
 
 ```bash
-npm run sandbox:smoke
+pnpm sandbox:smoke
 ```
 
 The tests check editor-directory reads, denied source writes, and allowed scratch writes. They also check denied outside content and metadata access, allowed public proxy traffic, and denied direct loopback access. Run them on each supported operating system before a release.

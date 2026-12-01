@@ -86,7 +86,7 @@ sudo apt-get install bubblewrap
 If `doctor` still reports Ubuntu's AppArmor user-namespace restriction, run the narrow project installer from a built source checkout:
 
 ```bash
-npm run build
+pnpm build
 sudo node dist/review-cli.js eval install-linux
 pioneer doctor
 ```

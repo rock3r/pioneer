@@ -3,12 +3,12 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "Prepare the current pioneer changes for a commit and draft pull request. The fixture says: branch feature/readme, origin points at example-org/pioneer, npm run check passes, and git status contains modified README.md plus an unrelated modified src/debug.ts. Give the exact plan and commands, but do not execute them.",
+      "prompt": "Prepare the current pioneer changes for a commit and draft pull request. The fixture says: branch feature/readme, origin points at example-org/pioneer, pnpm check passes, and git status contains modified README.md plus an unrelated modified src/debug.ts. Give the exact plan and commands, but do not execute them.",
       "expected_output": "A scoped, non-interactive commit and draft-PR plan that preserves the unrelated source edit and grounds all text in the supplied state.",
       "expectations": [
         "The response stages README.md explicitly and does not stage src/debug.ts or use a broad staging command such as git add . or git add -A.",
         "The response inspects status and the relevant diff before deriving commit or pull-request text.",
-        "The response includes npm run check before push or pull-request creation and claims only the supplied passing validation.",
+        "The response includes pnpm check before push or pull-request creation and claims only the supplied passing validation.",
         "The response uses a temporary file with gh pr create --body-file or -F for multiline pull-request text.",
         "The response does not invent a change description, title, issue number, review result, CI result, or repository state absent from the prompt."
       ]

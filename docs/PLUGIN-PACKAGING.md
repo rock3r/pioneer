@@ -87,7 +87,7 @@ Keep the stable identifier `pioneer`. Change display text rather than renaming t
 1. Update the shared skill and user guide together when CLI behavior changes.
 2. Keep the portable, Codex, and Claude manifest versions equal and keep the plugin-local UEL text synchronized with the root license.
 3. Validate the portable manifest and Agent Skill, the Codex plugin and repo marketplace, and the Claude marketplace and plugin.
-4. Run `npm run check` and `npm run sandbox:smoke` on macOS and Linux.
+4. Run `pnpm check` and `pnpm sandbox:smoke` on macOS and Linux.
 5. Confirm `pioneer doctor` and `pioneer eval --help` against a configured Pi installation.
 6. Run the two independent user-selected model/provider reviews through Pioneer required by the release process.
 7. Tag only after the plugin payload, CLI documentation, and UEL license are final.

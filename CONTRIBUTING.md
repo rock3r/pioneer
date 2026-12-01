@@ -6,15 +6,16 @@ Read [AGENTS.md](AGENTS.md), the [architecture](docs/ARCHITECTURE.md), and the [
 
 Keep source and reference grants read-only on macOS and Linux. Describe Windows isolation as instruction-only. Keep credentials out of logs and test fixtures. Pioneer must stop when it cannot validate a required security condition.
 
-Use Node.js 22 and install dependencies without lifecycle scripts:
+Use Node.js 22 and pnpm 10 (Corepack enables the version in `packageManager`). pnpm 10 blocks dependency install scripts by default; do not allowlist packages unless a build script is a proven requirement.
 
 ```bash
-npm ci --ignore-scripts
-npm run check
-npm run package:smoke
+corepack enable
+pnpm install --frozen-lockfile
+pnpm check
+pnpm package:smoke
 ```
 
-Run `npm run sandbox:smoke` on macOS or Linux for sandbox changes. Windows changes must pass `npm run windows:smoke` on Windows.
+Run `pnpm sandbox:smoke` on macOS or Linux for sandbox changes. Windows changes must pass `pnpm windows:smoke` on Windows.
 
 Add a focused failing test before changing behavior. For releases, keep npm and all three plugin manifest versions equal.
 

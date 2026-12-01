@@ -12,7 +12,7 @@ description: Handle pioneer Git and GitHub workflows safely and non-interactivel
 3. Derive commit and PR text from the actual diff; do not invent issue IDs or validation.
 4. Use non-interactive Git and `gh` commands with explicit repository, branch, and PR targets.
 5. Put multiline commit, PR, issue, or review text in a temporary file and pass it with `-F` or `--body-file`.
-6. Run `npm run check` before push or PR creation unless the user explicitly narrows validation.
+6. Run `pnpm check` before push or PR creation unless the user explicitly narrows validation.
 7. Confirm CI and unresolved review state before calling work ready to merge.
 
 ## Commit text

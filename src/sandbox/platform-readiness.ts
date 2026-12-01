@@ -44,7 +44,7 @@ export async function nativeSandboxReadinessErrors(
     return [
       diagnosticMessage(
         "LINUX_USER_NAMESPACE_RESTRICTED",
-        "Ubuntu restricts capability-bearing unprivileged user namespaces. Run `npm run build`, then `sudo node dist/review-cli.js eval install-linux`, to install the dedicated AppArmor-confined sandbox executables.",
+        "Ubuntu restricts capability-bearing unprivileged user namespaces. Run `pnpm run build`, then `sudo node dist/review-cli.js eval install-linux`, to install the dedicated AppArmor-confined sandbox executables.",
       ),
     ];
   }

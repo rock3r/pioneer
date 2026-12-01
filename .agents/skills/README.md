@@ -14,4 +14,4 @@ Use for commits, pushes, pull requests, review replies, merges, or other GitHub 
 
 ### `using-git-worktree`
 
-Use when creating an isolated feature worktree. It verifies ignore rules, installs exact npm dependencies, and checks the clean baseline.
+Use when creating an isolated feature worktree. It verifies ignore rules, installs exact pnpm dependencies, and checks the clean baseline.

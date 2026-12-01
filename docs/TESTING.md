@@ -8,14 +8,14 @@ Use test-driven development for behavior changes:
 2. Run it and confirm it fails for the intended reason.
 3. Implement the minimum change.
 4. Rerun the targeted test and confirm it passes.
-5. Run `npm run check` before handoff.
+5. Run `pnpm run check` before handoff.
 
 ## Test layers
 
 - **Unit tests** cover parsing, validation, target selection, state transitions, and prompt/result shaping without subprocesses.
 - **Contract tests** use fake Pi and Git executables to exercise JSONL framing, process arguments, failures, timeouts, and cancellation deterministically.
 - **Integration tests** may use the installed `pi` and a temporary Git repository. They must be opt-in or skip clearly when Pi/configured models are unavailable.
-- **End-to-end tests** in `test/e2e` drive the built CLI as a subprocess against a scripted Pi installation. The scripted actor is a deterministic local script, so no provider credential is ever required. Cases that launch an actor skip when the native sandbox is unavailable; `eval prepare` cases run everywhere. Run them with `npm run test:e2e`, which builds `dist/` first.
+- **End-to-end tests** in `test/e2e` drive the built CLI as a subprocess against a scripted Pi installation. The scripted actor is a deterministic local script, so no provider credential is ever required. Cases that launch an actor skip when the native sandbox is unavailable; `eval prepare` cases run everywhere. Run them with `pnpm test:e2e`, which builds `dist/` first.
 - **Adapter tests** verify MCP schemas and Claude/Codex packaging without duplicating orchestration assertions.
 - **Deep review tests** cover versioned schemas, consensus gates, council scheduling, GitHub marker/idempotency contracts, and capability-profile validation. End-to-end CLI contract tests cover `pioneer deep-review` and `pioneer github deep-review` without provider credentials.
 
@@ -26,7 +26,7 @@ Global unit setup compiles the Linux network supervisor beside its source. `buil
 The unit suite runs inside a run-scoped temporary root rather than the operator's temporary
 directory. `test/temp-root-setup.ts` creates one short directory per run, every worker adopts
 it through `test/support/temp-root-worker.ts`, and teardown removes it. Containment does not
-depend on a case remembering to clean up, so a full `npm test` leaves the platform temporary
+depend on a case remembering to clean up, so a full `pnpm test` leaves the platform temporary
 directory exactly as it found it no matter how a path was created. Teardown fails the run and
 names what survived, which is the guarantee; keep the root short, because a Unix socket bound
 below it must fit in `sun_path`.
@@ -95,7 +95,7 @@ Eval snapshot tests must deny source-home overlap with any actor grant. Keep con
 
 Use sparse or mocked oversized fixtures. Do not allocate a real gigabyte.
 
-The extension cache suites cover staging-manifest parity, changed source and copy metadata, directory membership, session and credential exclusions, package scope, boot verification, process ownership and lease-aware collection. Run `npm run sandbox:smoke` on both macOS and Linux to check read, write, mode, timestamp and deletion permissions on a leased payload and visibility of neighboring metadata. The scripted CLI suites check cold and warm model listings, invalidation after editing an extension, and the shared budget for eval arms and explicit extensions. Windows exercises its supported bypass and fail-closed contracts.
+The extension cache suites cover staging-manifest parity, changed source and copy metadata, directory membership, session and credential exclusions, package scope, boot verification, process ownership and lease-aware collection. Run `pnpm sandbox:smoke` on both macOS and Linux to check read, write, mode, timestamp and deletion permissions on a leased payload and visibility of neighboring metadata. The scripted CLI suites check cold and warm model listings, invalidation after editing an extension, and the shared budget for eval arms and explicit extensions. Windows exercises its supported bypass and fail-closed contracts.
 
 Extension tests must load dependency resources, including JSON, from source directories named `sessions` or `logs`. Exclude private agent sessions/logs, root `.log` files, configured session directories, and links into them.
 
@@ -119,11 +119,11 @@ End-to-end tests keep their own 120 s serial budget in `vitest.e2e.config.ts`.
 
 ## Commands
 
-The extension integration uses installed Pi, disposable configuration, and a local fake provider. It never uses operator credentials. Build first. Outside any outer sandbox, run `PIONEER_PI_EXTENSION_INTEGRATION=1 npx vitest run test/pi-extension-integration.test.ts`.
+The extension integration uses installed Pi, disposable configuration, and a local fake provider. It never uses operator credentials. Build first. Outside any outer sandbox, run `PIONEER_PI_EXTENSION_INTEGRATION=1 pnpm exec vitest run test/pi-extension-integration.test.ts`.
 
 It checks extension-only discovery/execution, disabled/untrusted resources, dependencies, initialization, tool limits, and source/report/credential/code isolation. A single-use OAuth fixture checks concurrent reviews, durable rotations, later refreshes, and preservation of unrelated credentials. It rejects review-agent and worker credential-file tampering.
 
-The legacy adapter test checks that short-lived broker results cannot trigger a second private refresh. Run against both supported Pi endpoints for auth-adapter changes. Normal `npm test` skips this opt-in integration.
+The legacy adapter test checks that short-lived broker results cannot trigger a second private refresh. Run against both supported Pi endpoints for auth-adapter changes. Normal `pnpm test` skips this opt-in integration.
 
 Real provider smoke reviews are separate. Use the requested model and existing credentials. Never print credentials.
 
@@ -134,7 +134,7 @@ The [synthetic corpus](../scripts/evals/check-comments-corpus.json) has two matc
 Build once, validate all 12 cases against the local extractor, and test the runner's result accounting.
 
 ```bash
-npm run build
+pnpm build
 node scripts/evals/check-comments.mjs
 node --test scripts/evals/check-comments.test.mjs
 ```
@@ -170,11 +170,11 @@ The runner exits `0` for clean corpus validation or a full set of exact live mat
 ## Full validation
 
 ```bash
-npm test
-npm run test:e2e
-npm run test:watch
-npm run lint
-npm run typecheck
-npm run build
-npm run check
+pnpm test
+pnpm test:e2e
+pnpm test:watch
+pnpm lint
+pnpm typecheck
+pnpm build
+pnpm check
 ```

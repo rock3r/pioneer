@@ -10,7 +10,7 @@ Each release publishes a public npm CLI package and matching Agent Plugins, Code
 4. Configure npm trusted publishing for GitHub repository `rock3r/pioneer`, workflow `.github/workflows/release.yml`, and environment `npm`. The checked-in workflow uses OIDC and must not receive an `NPM_TOKEN`.
 5. Set package publishing access to require two-factor authentication and disallow traditional tokens. Retain the trusted relationship so GitHub Actions can publish with provenance.
 
-The workflow uses a GitHub-hosted Ubuntu runner, `id-token: write`, npm 11, and public access. It never publishes from a self-hosted runner.
+The workflow uses a GitHub-hosted Ubuntu runner, `id-token: write`, npm 11, and public access. It never publishes from a self-hosted runner. Source verification installs with pnpm 10 (`pnpm install --frozen-lockfile`). Packing and publishing stay on npm (`npm pack`, then `npm publish` of that tarball) so trusted publishing and provenance are unchanged.
 
 ## Release gates
 
@@ -39,12 +39,12 @@ Before every release, follow [Pi compatibility](PI-COMPATIBILITY.md):
 2. Review upstream release notes and relevant source changes through that exact version.
 3. Update `testedMaximum` in `pi-compatibility.json`.
 4. Update the Pi endpoint matrices in both CI workflows.
-5. Run `npm run pi:compat:latest`.
-6. Install and run `npm run pi:compat:smoke -- VERSION` once for the minimum and once for the tested maximum.
+5. Run `pnpm pi:compat:latest`.
+6. Install and run `pnpm pi:compat:smoke VERSION` once for the minimum and once for the tested maximum.
 
 Do not defer a newer Pi release to a later Pioneer release: review it, raise the tested maximum, update both endpoint matrices, and run the endpoint smokes before cutting the tag.
 
-`npm run release:verify` rejects policy/workflow drift. The tagged release also performs the online freshness check, so publication stops if Pi releases a newer `latest` before Pioneer ships.
+`pnpm release:verify` rejects policy/workflow drift. The tagged release also performs the online freshness check, so publication stops if Pi releases a newer `latest` before Pioneer ships.
 
 ## Cutting a release
 
@@ -55,12 +55,12 @@ Do not defer a newer Pi release to a later Pioneer release: review it, raise the
 5. Run locally:
 
    ```bash
-   npm ci --ignore-scripts
-   npm run check
-   npm run package:smoke
-   npm run pi:compat:latest
-   npm run sandbox:smoke
-   npm run release:verify -- v0.3.0
+   pnpm install --frozen-lockfile
+   pnpm check
+   pnpm package:smoke
+   pnpm pi:compat:latest
+   pnpm sandbox:smoke
+   pnpm release:verify v0.3.0
    ```
 
 6. Validate the portable Agent Plugins package and both native plugin formats using [the plugin packaging commands](PLUGIN-PACKAGING.md).

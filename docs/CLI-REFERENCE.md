@@ -6,11 +6,11 @@ Build and link the source checkout to use the executable:
 
 - `pioneer` — review readiness, model discovery, synchronous code reviews, comment checks, and isolated eval workflows.
 
-Repository npm scripts build before running Pioneer:
+Repository scripts build before running Pioneer:
 
 ```bash
-npm run pioneer -- review ...
-npm run pioneer -- doctor
+pnpm pioneer review ...
+pnpm pioneer doctor
 ```
 
 ## Version output
@@ -414,7 +414,7 @@ Put required configuration, such as `mcp.json`, in the run directory and pass it
 On Ubuntu systems with restricted unprivileged user namespaces:
 
 ```bash
-npm run build
+pnpm build
 sudo node dist/review-cli.js eval install-linux
 ```
 
