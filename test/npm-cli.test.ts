@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { npmCliCommand, resolveNpmCli } from "../scripts/npm-cli.mjs";
+import { npmCliCommand, resolveNpmCli } from "../src/update-check.js";
 
 it("launches npm through Node and npm-cli.js on Windows", () => {
   expect(npmCliCommand(["pack", "--silent"], "C:\\nodejs\\node.exe", "win32")).toEqual([
@@ -31,8 +31,15 @@ it("resolves the Node distribution npm CLI and runs it through process.execPath"
   expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
 });
 
+it("fails closed when Windows Node has no bundled npm CLI", () => {
+  expect(() => resolveNpmCli("/missing/node.exe", "win32")).toThrow(
+    "The npm CLI bundled with the running Node distribution is unavailable",
+  );
+});
+
 it("keeps package smoke off the Windows npm.cmd shim", async () => {
   const source = await readFile("scripts/package-smoke.mjs", "utf8");
+  expect(source).toContain('from "../dist/update-check.js"');
   expect(source).toContain("resolveNpmCli()");
   expect(source).not.toMatch(/run\("npm"/);
 });

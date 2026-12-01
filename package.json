@@ -56,7 +56,7 @@
     "pioneer": "pnpm --silent run build && node dist/review-cli.js",
     "sandbox:smoke": "pnpm --silent run build && node scripts/native-sandbox-smoke.mjs",
     "windows:smoke": "pnpm --silent run build && node scripts/windows-contract-smoke.mjs",
-    "package:smoke": "node scripts/package-smoke.mjs",
+    "package:smoke": "pnpm --silent run build && node scripts/package-smoke.mjs",
     "pi:compat:latest": "node scripts/verify-pi-latest.mjs",
     "pi:compat:smoke": "node scripts/pi-compatibility-smoke.mjs",
     "release:verify": "node scripts/verify-release-version.mjs",

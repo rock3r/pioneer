@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { access, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -128,6 +128,21 @@ export function systemNpmCliPaths(platform = process.platform): readonly string[
     "/usr/lib/node_modules/npm/bin/npm-cli.js",
   ];
   return platform === "linux" ? [...paths, "/usr/share/nodejs/npm/bin/npm-cli.js"] : paths;
+}
+
+export function resolveNpmCli(
+  nodeExecutable = process.execPath,
+  platform = process.platform,
+): string {
+  const [, bundled] = npmCliCommand([], nodeExecutable, platform);
+  if (bundled !== undefined && existsSync(bundled)) return bundled;
+  if (platform === "win32") {
+    throw new Error("The npm CLI bundled with the running Node distribution is unavailable");
+  }
+  for (const candidate of systemNpmCliPaths(platform)) {
+    if (existsSync(candidate)) return candidate;
+  }
+  throw new Error("A trusted npm executable is unavailable");
 }
 
 async function trustedNpmCommand(args: readonly string[]): Promise<readonly [string, ...string[]]> {
