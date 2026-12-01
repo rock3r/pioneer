@@ -48,7 +48,7 @@ describe("validateEvalRunSpec", () => {
     const temp = await createTempDir("pioneer-eval-executable-");
     const runDir = path.join(temp, "run");
     await mkdir(runDir);
-    const target = path.join(temp, "actor.js");
+    const target = path.join(temp, "actor-target");
     const launcher = path.join(temp, "actor");
     await writeFile(target, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     await import("node:fs/promises").then(({ symlink }) => symlink(target, launcher));
