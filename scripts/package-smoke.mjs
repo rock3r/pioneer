@@ -3,6 +3,7 @@ import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { resolveNpmCli } from "./npm-cli.mjs";
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", shell: false, ...options });
@@ -10,22 +11,13 @@ function run(command, args, options = {}) {
   return result;
 }
 
-function isPnpmCli(execPath) {
-  return /(^|[\\/])pnpm([\\/]|$)|pnpm\.cjs$|pnpm\.exe$/i.test(execPath);
-}
-
 function runNpm(args, options = {}) {
-  // The smoke tests the published npm tarball as consumers install it. When this
-  // script is launched with `pnpm run`, npm_execpath points at pnpm and must not
-  // be reused for pack or install.
-  const npmExecPath = process.env.npm_execpath;
-  const useBundledNpm = Boolean(npmExecPath) && !isPnpmCli(npmExecPath);
+  // The smoke tests the published npm tarball as consumers install it. Launch npm
+  // through Node and npm-cli.js so Windows can run this under `pnpm run` without
+  // spawning npm.cmd (shell: false cannot launch that shim).
   const env = { ...(options.env ?? process.env) };
-  if (!useBundledNpm) delete env.npm_execpath;
-  const spawnOptions = { ...options, env };
-  return useBundledNpm
-    ? run(process.execPath, [npmExecPath, ...args], spawnOptions)
-    : run("npm", args, spawnOptions);
+  delete env.npm_execpath;
+  return run(process.execPath, [resolveNpmCli(), ...args], { ...options, env });
 }
 
 function environmentWithPath(value) {
