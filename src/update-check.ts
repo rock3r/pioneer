@@ -111,7 +111,7 @@ export function npmCliCommand(
   nodeExecutable = process.execPath,
   platform = process.platform,
 ): readonly [string, ...string[]] {
-  const pathApi = platform === "win32" ? path.win32 : path;
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
   const nodeDirectory = pathApi.dirname(nodeExecutable);
   const npmCliPath =
     platform === "win32"
