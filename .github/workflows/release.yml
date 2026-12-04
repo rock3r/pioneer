@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pi: ["0.80.6", "1.7.0"]
+        pi: ["0.80.6", "1.8.0"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -78,7 +78,7 @@ jobs:
       - run: pnpm run sandbox:smoke
       - name: Test installed Pi extension isolation
         run: |
-          for version in 0.80.6 1.7.0; do
+          for version in 0.80.6 1.8.0; do
             npm install --global @earendil-works/pi-coding-agent@"$version"
             pnpm exec vitest run test/pi-extension-integration.test.ts
           done
