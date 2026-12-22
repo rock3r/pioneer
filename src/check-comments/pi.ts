@@ -28,7 +28,8 @@ import {
 const PI_PROBE_TIMEOUT_MS = 10_000;
 const PI_SCORING_TIMEOUT_MS = 30_000;
 const MAX_REPLY_BYTES = 4_096;
-const QUALIFIED_PI_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:@+-]*(?:\/~?[A-Za-z0-9][A-Za-z0-9._:@+-]*)+$/;
+const QUALIFIED_PI_MODEL =
+  /^[A-Za-z0-9][A-Za-z0-9._:@+-]*(?:\/[~@]?[A-Za-z0-9][A-Za-z0-9._:@+-]*)+$/;
 const SCORING_PROMPT = [
   commentEvidencePolicy,
   "Use taskScope as the contract, including explicit deferrals and guarantees made by callers. First determine which obligations and failures apply at this point in the code.",

@@ -109,6 +109,7 @@ Exit `3` means that at least one comment has no score. Findings from completed s
 | --- | --- |
 | `COMMENT_PI_DECISION_UNAVAILABLE` | Sign in or store the provider's API key in Pi. API-key environment variables do not reach the sandbox. |
 | `COMMENT_PI_DECISION_UNKNOWN` | Copy an exact name from `pioneer models --type decision`. |
+| `COMMENT_PI_DECISION_AMBIGUOUS` | Several names differ only in letter case. Copy the exact name from `pioneer models --type decision`. |
 | `COMMENT_PI_DECISION_UNSUPPORTED` | Install the official Pi package at version `0.99.0` or newer. |
 | `COMMENT_PI_DECISION_FAILED` | Check the reported HTTP status, the credential, and the provider's quota. |
 | `COMMENT_PI_READINESS_FAILED` | Run `pioneer doctor`. For a chat model, `--pi-model-type chat` skips decision-model discovery. |

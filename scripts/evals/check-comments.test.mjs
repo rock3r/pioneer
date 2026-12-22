@@ -52,6 +52,8 @@ test("requires a qualified model and rejects direct credentials and endpoints in
   assert.throws(() => parseOptions([...prefix, "--model", "provider//model"]), /qualified --model/);
   const model = [...prefix, "--model", "openrouter/vendor/id"];
   assert.equal(parseOptions(model).model, "openrouter/vendor/id");
+  const cloudflare = "cloudflare-workers-ai/@cf/cloudflare/clef-2";
+  assert.equal(parseOptions([...prefix, "--model", cloudflare]).model, cloudflare);
   assert.throws(
     () => parseOptions([...model, "--endpoint", "https://example.invalid"]),
     /--endpoint/,

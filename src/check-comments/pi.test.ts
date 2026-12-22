@@ -7,7 +7,7 @@ import {
   runPreparedPiRpc,
 } from "../pi-extension-discovery.js";
 import { assertPiReady } from "../pi-readiness.js";
-import { createPiCommentScorer } from "./pi.js";
+import { createPiCommentScorer, isQualifiedPiCommentModel } from "./pi.js";
 
 vi.mock("../pi-command.js", () => ({ resolvePiCommand: vi.fn() }));
 vi.mock("../pi-extension-discovery.js", () => ({
@@ -156,6 +156,17 @@ describe.skipIf(process.platform === "win32")("tool-free Pi comment classificati
     await expect(score(comment, "Validate")).rejects.toBe(interruption);
     expect(runPreparedPiRpc).not.toHaveBeenCalled();
     expect(cleanupReviewRuntime).toHaveBeenCalledExactlyOnceWith(runtime);
+  });
+
+  it.each([
+    ["cloudflare-workers-ai/@cf/cloudflare/clef-2", true],
+    ["openrouter/~typesafe/jev-latest", true],
+    ["@cf/cloudflare/clef-2", false],
+    ["provider/@", false],
+    ["provider/@/model", false],
+    ["provider/--flag", false],
+  ])("checks the qualified model name %s", (model, valid) => {
+    expect(isQualifiedPiCommentModel(model)).toBe(valid);
   });
 
   it("requires a qualified model before performing readiness", () => {

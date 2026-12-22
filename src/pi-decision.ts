@@ -64,6 +64,11 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+/** Catalog names reach the terminal, so control characters and line separators are invalid. */
+function printableName(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value);
+}
+
 function invalidOutput(): Error {
   return new Error("[PI_DECISION_WORKER_INVALID] Pi's decision worker returned invalid output");
 }
@@ -97,8 +102,8 @@ export function parseDecisionCatalog(stdout: string): readonly PiDecisionModel[]
   return result.models.map((entry: unknown) => {
     const model = record(entry);
     if (
-      typeof model?.provider !== "string" ||
-      typeof model.id !== "string" ||
+      !printableName(model?.provider) ||
+      !printableName(model?.id) ||
       typeof model.available !== "boolean"
     )
       throw invalidOutput();

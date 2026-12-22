@@ -28,6 +28,14 @@ describe("decision worker protocol", () => {
     lines([]),
     lines({ type: "unsupported" }, { type: "unsupported" }),
     lines({ type: "catalog", models: [{ provider: "typesafe", id: "jev-latest" }] }),
+    lines({
+      type: "catalog",
+      models: [{ provider: "typesafe", id: "jev\nopenai/fake", available: true }],
+    }),
+    lines({
+      type: "catalog",
+      models: [{ provider: "\u001b[2Jtypesafe", id: "jev-latest", available: true }],
+    }),
   ])("rejects a malformed catalog %j", (stdout) => {
     expect(() => parseDecisionCatalog(stdout)).toThrow(/^\[PI_DECISION_WORKER_INVALID\]/);
   });
