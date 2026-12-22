@@ -1,6 +1,6 @@
 # Agent integrations
 
-The portable Agent Plugins package and the Codex and Claude Code adapters load the same `pioneer` skill. It calls the locally installed CLI for review requests and preserves its fail-closed behavior.
+The portable Agent Plugins package and the Codex and Claude Code adapters load the same `pioneer` skill. It calls the locally installed CLI for review and comment-check requests and preserves its fail-closed behavior.
 
 Install and configure Pi first. Install the Pioneer CLI, or build and link a trusted checkout. Confirm that the agent's `PATH` contains both commands:
 
@@ -23,7 +23,7 @@ The client still needs `pi` and `pioneer` on its terminal `PATH`. The portable p
 
 The repository is a Claude marketplace because [`.claude-plugin/marketplace.json`](../.claude-plugin/marketplace.json) catalogs the payload in [`plugins/pioneer`](../plugins/pioneer).
 
-After publication, install from a shell:
+Install from a shell:
 
 ```bash
 claude plugin marketplace add rock3r/pioneer
@@ -52,7 +52,7 @@ Claude namespaces installed skill commands by plugin. You can invoke `/pioneer:p
 
 The Codex plugin payload is defined by [`plugins/pioneer/.codex-plugin/plugin.json`](../plugins/pioneer/.codex-plugin/plugin.json), and the repo-local catalog is [`.agents/plugins/marketplace.json`](../.agents/plugins/marketplace.json).
 
-After publication, add the GitHub marketplace and install the plugin:
+Add the GitHub marketplace and install the plugin:
 
 ```bash
 codex plugin marketplace add rock3r/pioneer
@@ -73,6 +73,10 @@ Start a new Codex task after installation so the new skill is loaded. The ChatGP
 Ask naturally, for example:
 
 > Ask Pi to review the current working tree using provider/model at max thinking. Allow it to read `/absolute/reference`, but do not grant writes.
+
+You can also ask for a comment check:
+
+> Use Pioneer to check whether my changed comments admit to skipped work or cut corners.
 
 The skill preserves the CLI's private report and work-log path markers. If a failure includes `[REVIEW_RPC_OUTPUT_LIMIT]` and `[PIONEER_REVIEW_RESUME] TOKEN`, it runs exactly `pioneer review --resume TOKEN`.
 
@@ -108,6 +112,7 @@ For an agent without skill support, add [`SKILL.md`](../plugins/pioneer/skills/p
 - Poll any returned terminal session ID until the terminal returns an exit code.
 - Preserve exit status, stdout, and stderr.
 - Obtain explicit approval before unsandboxed Windows execution.
+- Report a comment check that exits `3` as incomplete, and never retry it with a chat model unless the user asks.
 
 An agent can also invoke Pioneer directly without installing the skill. Use the examples in [Reviewing code](reviewing-code.md) and [Skill evals](skill-evals.md).
 
@@ -121,13 +126,15 @@ Before a review, the skill:
 4. makes every extra path or network grant explicit;
 5. refuses to silently weaken isolation, substitute a model, or enable unsandboxed Windows execution.
 
+For a comment check, the skill passes the user's actual request as the scope, uses the provider that the user selected, and treats each finding as a prompt to inspect the code.
+
 If the agent's terminal sandbox hides Pi configuration, `doctor` checks the permission denial without reading configuration contents. The skill requests explicit approval to rerun the controller in an escalated or unsandboxed terminal. Pioneer's native actor sandbox remains enabled.
 
 The CLI remains the authority. Even if an agent misses a preflight step, the runner independently validates Pi, the model selection, path grants, and platform support.
 
 ## Updating a local installation
 
-Plugin clients can cache installed files. After changing the skill or a manifest, validate and reinstall the package from the same local marketplace. Start a new agent session. [Plugin packaging](../docs/PLUGIN-PACKAGING.md) lists maintainer commands.
+Plugin clients can cache installed files. After changing the skill or a manifest, validate and reinstall the package from the same local marketplace. Start a new agent session. Update the CLI and the plugin together. The skill can use commands that an older CLI lacks. [Plugin packaging](../docs/PLUGIN-PACKAGING.md) lists maintainer commands.
 
 ## Uninstalling
 

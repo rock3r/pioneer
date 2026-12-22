@@ -9,7 +9,7 @@
     {
       "name": "pioneer",
       "source": "./plugins/pioneer",
-      "description": "Delegate Pi code reviews with native sandboxing on macOS and Linux.",
+      "description": "Delegate sandboxed code reviews to Pi on macOS and Linux, and check changed comments for skipped work.",
       "category": "Developer Tools",
       "tags": ["code-review", "pi", "sandbox"]
     }

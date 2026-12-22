@@ -78,6 +78,14 @@ The controller collects Git context with allowlisted read-only commands and adds
 
 Source-only prompts such as `Review the implementation under src/auth for correctness and regressions.` do not collect Git context.
 
+To check whether comments in your staged changes admit to skipped work, unverified assumptions, or cut corners, put the task requirements in `task.md` and set `TYPESAFE_API_KEY`:
+
+```bash
+pioneer check-comments --source . --git staged --scope-file task.md
+```
+
+[Check changed comments](https://github.com/rock3r/pioneer/blob/main/user-guide/reviewing-code.md#check-changed-comments) covers other providers, including decision models configured in Pi.
+
 ## Install for your agent
 
 All integrations require `pi` and `pioneer` on the agent's `PATH`. The plugin calls the shared CLI. Install Pi and configure credentials separately.
@@ -88,7 +96,7 @@ Pioneer's [`plugin.json`](plugins/pioneer/plugin.json) follows [Agent Plugins v1
 
 ### Codex
 
-After the GitHub repository is published:
+Add the marketplace and install the plugin:
 
 ```bash
 codex plugin marketplace add rock3r/pioneer
@@ -100,7 +108,7 @@ For a local checkout, replace `rock3r/pioneer` with the absolute repository path
 
 ### Claude Code
 
-After the GitHub repository is published:
+Add the marketplace and install the plugin:
 
 ```bash
 claude plugin marketplace add rock3r/pioneer

@@ -101,6 +101,20 @@ Pioneer rejects `--network none` before review launch because Pi needs access to
 
 On Linux, programs must honor standard HTTP(S) proxy variables. Raw TCP clients cannot escape the isolated network namespace. Enable `PIONEER_DEBUG=1` only for limited proxy diagnostics and never publish its output without inspecting it.
 
+## A comment check is incomplete
+
+Exit `3` means that at least one comment has no score. Findings from completed scores are still valid. Read the `failures` list and fix the cause. Do not treat the result as clean.
+
+| Diagnostic | What to do |
+| --- | --- |
+| `COMMENT_PI_DECISION_UNAVAILABLE` | Sign in or store the provider's API key in Pi. API-key environment variables do not reach the sandbox. |
+| `COMMENT_PI_DECISION_UNKNOWN` | Copy an exact name from `pioneer models --type decision`. |
+| `COMMENT_PI_DECISION_UNSUPPORTED` | Install the official Pi package at version `0.99.0` or newer. |
+| `COMMENT_PI_DECISION_FAILED` | Check the reported HTTP status, the credential, and the provider's quota. |
+| `COMMENT_PI_READINESS_FAILED` | Run `pioneer doctor`. For a chat model, `--pi-model-type chat` skips decision-model discovery. |
+
+If comments were omitted, raise `--max-comments`. [Comment-check CLI reference](../docs/CLI-REFERENCE.md#pioneer-check-comments)
+
 ## A reference directory is invisible
 
 Pass every external reference explicitly with a canonical absolute path:

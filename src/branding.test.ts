@@ -49,7 +49,8 @@ describe("Pioneer distribution identity", () => {
       $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
       name: "pioneer",
       version: packageManifest.version,
-      description: "Delegate Pi code reviews with native sandboxing on macOS and Linux.",
+      description:
+        "Delegate sandboxed code reviews to Pi on macOS and Linux, and check changed comments for skipped work.",
       author: {
         name: "Pioneer contributors",
       },

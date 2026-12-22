@@ -6,7 +6,7 @@ license: UEL-1.0
 
 # Pioneer
 
-Run independent reviews with the `pioneer` CLI and the operator's configured Pi installation. Keep native-session recovery enabled for ordinary reviews unless the caller explicitly chooses `--no-resume`.
+Run independent reviews and comment checks with the `pioneer` CLI and the operator's configured Pi installation. Keep native-session recovery enabled for ordinary reviews unless the caller explicitly chooses `--no-resume`.
 
 ## Preconditions
 
@@ -68,7 +68,7 @@ Use `--pi-home /absolute/path` only when the caller provides a prepared Pi agent
 
 ## Comment checks
 
-When the user asks whether changed comments reveal skipped requirements, dismissed edge cases, leftover TODOs, unverified assumptions, or cut corners, run `check-comments` instead of a review. Write the user's actual request and any agreed deferrals to the scope file. Do not soften the scope to avoid findings.
+When the user asks whether changed comments reveal skipped requirements, dismissed edge cases, leftover TODOs, unverified assumptions, or cut corners, run `check-comments` instead of a review. Write the user's actual request and any agreed deferrals to the scope file. Do not soften the scope to avoid findings. This section needs Pioneer `0.7.0` or newer. If `pioneer --version` is older, ask the user to update.
 
 ```bash
 pioneer check-comments --source "$PWD" --git working-tree --scope-file /absolute/path/task.md --json --fail-on-findings

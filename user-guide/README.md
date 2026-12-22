@@ -24,5 +24,6 @@ For implementation details and the threat model, see the [technical documentatio
 - It routes networking through an authenticated proxy.
 - It writes a private real-time work log with five-second liveness heartbeats.
 - It returns Pi's review as Markdown.
+- It checks changed comments for skipped requirements, dismissed edge cases, leftover TODOs, unverified assumptions, and cut corners.
 
 Name the review target in your prompt. Choose the working tree, staged changes, a commit, a branch comparison, or a specific subsystem.
