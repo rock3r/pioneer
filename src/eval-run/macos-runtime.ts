@@ -18,28 +18,104 @@ function packageRoot(candidate: string): string {
   return path.dirname(candidate);
 }
 
-export async function macosRuntimeReadPaths(executable: string): Promise<string[]> {
-  if (process.platform !== "darwin") return [];
-  const pending = [await realpath(executable)];
-  const inspected = new Set<string>();
-  const roots = new Set<string>();
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (!current || inspected.has(current)) continue;
-    inspected.add(current);
-    roots.add(packageRoot(current));
-    const { stdout } = await execFileAsync("/usr/bin/otool", ["-L", current], {
-      encoding: "utf8",
-      maxBuffer: 1024 * 1024,
-    });
-    for (const line of stdout.split("\n").slice(1)) {
-      const dependency = line.trim().split(" ", 1)[0];
-      if (!dependency?.startsWith("/opt/homebrew/")) continue;
-      roots.add(packageRoot(dependency));
-      const canonical = await realpath(dependency);
-      roots.add(packageRoot(canonical));
-      if (!inspected.has(canonical)) pending.push(canonical);
+const HOMEBREW_PREFIX = "/opt/homebrew/";
+
+interface LoadCommands {
+  readonly libraries: readonly string[];
+  readonly rpaths: readonly string[];
+}
+
+/** Reads `otool -l` output for one or more files, keyed by the path that otool prints. */
+function parseLoadCommands(output: string): ReadonlyMap<string, LoadCommands> {
+  const files = new Map<string, { libraries: string[]; rpaths: string[] }>();
+  let current: { libraries: string[]; rpaths: string[] } | undefined;
+  let command = "";
+  for (const line of output.split("\n")) {
+    const file = /^(\/.*?)(?: \(architecture [^)]+\))?:$/.exec(line)?.[1];
+    if (file !== undefined) {
+      current = files.get(file) ?? { libraries: [], rpaths: [] };
+      files.set(file, current);
+      command = "";
+      continue;
     }
+    command = /^\s*cmd (LC_\w+)$/.exec(line)?.[1] ?? command;
+    const value = /^\s*(?:name|path) (.+) \(offset \d+\)$/.exec(line)?.[1];
+    if (value === undefined) continue;
+    if (command === "LC_RPATH") current?.rpaths.push(value);
+    else if (/^LC_(?:LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD|LOAD_UPWARD)_DYLIB$/.test(command))
+      current?.libraries.push(value);
+  }
+  return files;
+}
+
+async function readLoadCommandsWithOtool(files: readonly string[]): Promise<string> {
+  const { stdout } = await execFileAsync("/usr/bin/otool", ["-l", ...files], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return stdout;
+}
+
+export interface MacosRuntimeOperations {
+  readonly platform?: NodeJS.Platform;
+  readonly resolve?: (candidate: string) => Promise<string>;
+  readonly readLoadCommands?: (files: readonly string[]) => Promise<string>;
+}
+
+/**
+ * Read-only grants for an executable and the Homebrew libraries that it loads.
+ *
+ * Follows `@rpath`, `@loader_path` and `@executable_path` as dyld does, because Homebrew's
+ * Node keeps its code in a shared library. Only Homebrew packages are granted, one by one.
+ * A relative reference that leaves Homebrew adds nothing.
+ */
+export async function macosRuntimeReadPaths(
+  executable: string,
+  {
+    platform = process.platform,
+    resolve = realpath,
+    readLoadCommands = readLoadCommandsWithOtool,
+  }: MacosRuntimeOperations = {},
+): Promise<string[]> {
+  if (platform !== "darwin") return [];
+  const main = await resolve(executable);
+  const roots = new Set([packageRoot(main)]);
+  const inspected = new Set([main]);
+  // Each file keeps the rpaths of the files that loaded it, because dyld searches those too.
+  let pending = new Map<string, readonly string[]>([[main, []]]);
+  while (pending.size > 0) {
+    const commands = parseLoadCommands(await readLoadCommands([...pending.keys()]));
+    const next = new Map<string, readonly string[]>();
+    for (const [file, inherited] of pending) {
+      const { libraries, rpaths } = commands.get(file) ?? { libraries: [], rpaths: [] };
+      const expand = (value: string): string =>
+        path.normalize(
+          value
+            .replace(/^@loader_path(?=\/|$)/, path.dirname(file))
+            .replace(/^@executable_path(?=\/|$)/, path.dirname(main)),
+        );
+      const searched = [...rpaths.map(expand), ...inherited];
+      for (const library of libraries) {
+        const absolute = library.startsWith("/");
+        const candidates = library.startsWith("@rpath/")
+          ? searched.map((rpath) => path.join(rpath, library.slice("@rpath/".length)))
+          : [expand(library)];
+        for (const candidate of candidates) {
+          if (!candidate.startsWith(HOMEBREW_PREFIX)) continue;
+          const canonical = await resolve(candidate).catch(() => undefined);
+          if (canonical === undefined) continue;
+          if (!absolute && !canonical.startsWith(HOMEBREW_PREFIX)) continue;
+          roots.add(packageRoot(candidate));
+          roots.add(packageRoot(canonical));
+          if (!inspected.has(canonical)) {
+            inspected.add(canonical);
+            next.set(canonical, searched);
+          }
+          break;
+        }
+      }
+    }
+    pending = next;
   }
   return [...roots];
 }

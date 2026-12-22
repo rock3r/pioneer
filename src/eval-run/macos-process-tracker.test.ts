@@ -123,6 +123,10 @@ describe("macOS eval process tracking", () => {
         zombie: false,
       },
     ]);
+    // ps prints the user ID of `nobody` as -2, while geteuid() reports it unsigned.
+    expect(parseMacosProcessTable("9 1 9 -2 Ss Tue Nov 24 05:15:53 2026\n")).toEqual([
+      expect.objectContaining({ pid: 9, userId: 4_294_967_294 }),
+    ]);
     expect(parseMacosProcessTable("1 0 1 0 R malformed")).toBeUndefined();
     expect(
       parseMacosWorkingDirectories(`p7\0\nfcwd\0n${runDir}\0\nftxt\0n${runDir}/txt\0\n`),

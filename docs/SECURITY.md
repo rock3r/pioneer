@@ -104,6 +104,8 @@ The actor run directory is the only persistent writable eval tree. Work logs and
 
 Run directories and caller runtime reads must be narrow, existing canonical paths without overlap. The selected Pi home must stay outside all actor grants. Pioneer omits redundant read-only executable grants already covered by the writable run tree. Validated Pi package roots must not overlap that tree in either direction.
 
+On macOS, Pioneer also grants read-only access to the Homebrew libraries that the running Node executable loads. It resolves `@rpath`, `@loader_path`, and `@executable_path` references as the system loader does. It grants each Homebrew package separately and never grants `/opt/homebrew` itself. A relative reference that resolves outside Homebrew adds no grant.
+
 Before sandbox construction, Pioneer rejects writable protected-system roots and descendants. It also rejects broad filesystem, sensitive-configuration, home, temporary, and variable-data roots and canonical aliases. Required narrow read-only system runtimes and disposable temporary descendants remain available. Strict descendants of the caller's home stay allowed even when the home itself sits under a protected root; the home itself stays broad.
 
 Preparation canonicalizes the output parent and requires it to stay outside the source skill. It revalidates the created destination before writing descendants. Actor-visible eval trees cannot contain symlinks.
