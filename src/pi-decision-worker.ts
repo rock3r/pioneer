@@ -2,6 +2,7 @@ import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { installAuthBrokerClient } from "./pi-auth-client.js";
+import { closeDecisionRuntime } from "./pi-decision-close.js";
 
 // Runs in the native sandbox with no session, tools, extensions or reviewed source. It asks the
 // installed Pi for its decision-model catalog or answers fixed questions about the evidence in the
@@ -21,6 +22,7 @@ type Runtime = {
     context: { state: unknown; questions: unknown },
     options: ClassifyOptions,
   ): Promise<{ stopReason: string; answers: unknown }>;
+  dispose?(): Promise<void>;
 };
 type Request =
   | { mode: "catalog" }
@@ -128,12 +130,17 @@ async function run(request: Request, runtime: Runtime | undefined): Promise<void
   );
 }
 
+let runtime: Runtime | undefined;
 try {
   const request = JSON.parse(await readFile(requestFile, "utf8")) as Request;
-  await run(request, await loadRuntime(root));
-  // Idle provider connections must not keep the sandbox open.
-  process.exit(0);
+  runtime = await loadRuntime(root);
+  await run(request, runtime);
 } catch {
   process.stderr.write("[PI_DECISION_WORKER_FAILED] Pi decision worker failed.\n");
-  process.exit(1);
+  process.exitCode = 1;
+} finally {
+  // Pi 1.11.0+ ModelRuntime.dispose() waits for credential writes, then idle connections must not
+  // keep the sandbox open. Older Pi versions have no dispose(); skip it.
+  await closeDecisionRuntime(runtime).catch(() => undefined);
+  process.exit(process.exitCode ?? 0);
 }

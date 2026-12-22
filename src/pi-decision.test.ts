@@ -6,6 +6,7 @@ import {
   parseDecisionCatalog,
   parseDecisionOutcomes,
 } from "./pi-decision.js";
+import { closeDecisionRuntime } from "./pi-decision-close.js";
 
 const lines = (...records: unknown[]): string =>
   records.map((record) => `${JSON.stringify(record)}\n`).join("");
@@ -59,6 +60,31 @@ describe("decision worker protocol", () => {
     expect(() => parseDecisionOutcomes(stdout, 1, ["stub"])).toThrow(
       /^\[PI_DECISION_WORKER_INVALID\]/,
     );
+  });
+
+  it("disposes Pi's model runtime when that API exists", async () => {
+    let disposed = 0;
+    await closeDecisionRuntime({
+      dispose: async () => {
+        disposed += 1;
+      },
+    });
+    expect(disposed).toBe(1);
+  });
+
+  it("leaves runtimes without dispose unchanged so older Pi versions still exit", async () => {
+    await expect(closeDecisionRuntime({})).resolves.toBeUndefined();
+    await expect(closeDecisionRuntime(undefined)).resolves.toBeUndefined();
+  });
+
+  it("surfaces dispose failures so the worker can ignore them after a successful classify", async () => {
+    await expect(
+      closeDecisionRuntime({
+        dispose: async () => {
+          throw new Error("settlement failed");
+        },
+      }),
+    ).rejects.toThrow("settlement failed");
   });
 
   it("stages every module that the sandboxed worker imports", async () => {
