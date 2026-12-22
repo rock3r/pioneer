@@ -278,6 +278,15 @@ function readLayout(snapshot: Record<string, unknown>): ReadonlyMap<number, Layo
     return layers.reduceRight<Color>((below, layer) => blend(layer, below), [255, 255, 255, 1]);
   };
 
+  /** Opacity blends a whole subtree with what is behind it, which the colors alone do not show. */
+  const translucent = (node: number): boolean => {
+    for (let current = node; current >= 0; current = parents[current] ?? -1) {
+      const layout = layoutOf.get(current);
+      if (layout !== undefined && Number(styleOf(layout, "opacity") || 1) < 1) return true;
+    }
+    return false;
+  };
+
   const result = new Map<number, LayoutEntry>();
   nodeIndexes.forEach((node, layout) => {
     const backendId = backendIds[node];
@@ -290,7 +299,7 @@ function readLayout(snapshot: Record<string, unknown>): ReadonlyMap<number, Layo
       const color = parseColor(styleOf(source, "color"));
       const behind = backdrop(node);
       const ratio =
-        color === undefined || behind === undefined
+        color === undefined || behind === undefined || translucent(node)
           ? "contrast not measurable"
           : `contrast ${contrastRatio(blend(color, behind), behind).toFixed(1)}:1`;
       const family = styleOf(source, "font-family").split(",")[0]?.replaceAll('"', "") ?? "";
@@ -404,7 +413,12 @@ export async function createWebDriver(options: WebDriverOptions): Promise<UiDriv
       "--use-mock-keychain",
       "about:blank",
     ],
-    { shell: false, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
+    {
+      // On Linux, Chrome puts a socket directory in TMPDIR and leaves it behind when stopped.
+      ...(process.platform === "linux" ? { env: { ...process.env, TMPDIR: profile } } : {}),
+      shell: false,
+      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
+    },
   );
   const exited = new Promise<void>((resolve) => {
     child.once("exit", () => resolve());

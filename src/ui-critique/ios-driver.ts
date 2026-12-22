@@ -19,6 +19,7 @@ export interface IosDriverOptions {
   readonly bundleId: string;
   readonly physical?: boolean;
   readonly run?: CommandRunner;
+  readonly recordVideo?: typeof recordSimulator;
 }
 
 const INTERACTIVE = new Set([
@@ -149,6 +150,7 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
   };
   /** False when either process is unknown, because the screen would go to a model provider. */
   const isTarget = (tree: unknown): boolean => appPid !== undefined && frontPid(tree) === appPid;
+  const readTree = async (): Promise<unknown> => JSON.parse(await axe("describe-ui"));
   const assertInApp = (): void => {
     if (left) {
       throw new UiDriverError(
@@ -208,7 +210,6 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
       await pause(2000);
     },
     async capture() {
-      const readTree = async (): Promise<unknown> => JSON.parse(await axe("describe-ui"));
       // The first accessibility session after boot can time out.
       let tree = await readTree().catch(async () => await readTree());
       // For a few seconds after a launch, iOS still reports the home screen as the front process.
@@ -325,16 +326,46 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
       assertInApp();
       return await withDirectory(async (directory) => {
         const video = path.join(directory, "motion.mov");
-        const recording = recordSimulator(udid, video, 5000);
+        let running = true;
+        let appLeft = false;
+        let begin = (): void => {};
+        const started = new Promise<void>((resolve) => {
+          begin = resolve;
+        });
+        const recording = (options.recordVideo ?? recordSimulator)(
+          udid,
+          video,
+          4000,
+          begin,
+        ).finally(() => {
+          running = false;
+          begin();
+        });
         recording.catch(() => {});
+        // Another app or an alert can appear and disappear within one recording.
+        const watching = (async () => {
+          while (running) {
+            const tree = await readTree().catch(() => undefined);
+            if (!isTarget(tree)) appLeft = true;
+            await pause(150);
+          }
+        })();
         try {
-          await pause(1800);
+          await started;
+          await pause(300);
           await action();
         } finally {
           // The recorder writes into this directory until it stops.
           await recording.catch(() => {});
+          await watching;
         }
         await recording;
+        if (appLeft) {
+          throw new UiDriverError(
+            "UI_CRITIQUE_APP_LEFT",
+            "Another app or a system alert appeared, so the recording was discarded.",
+          );
+        }
         return await framesFromVideo(video, run);
       });
     },
@@ -358,15 +389,28 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
   return driver;
 }
 
-async function recordSimulator(udid: string, file: string, durationMs: number): Promise<void> {
+/** Records for a duration that starts once simctl has written its first frame. */
+async function recordSimulator(
+  udid: string,
+  file: string,
+  durationMs: number,
+  onStart: () => void,
+): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
       "xcrun",
       ["simctl", "io", udid, "recordVideo", "--codec=h264", "--force", file],
-      { shell: false, stdio: "ignore" },
+      { shell: false, stdio: ["ignore", "ignore", "pipe"] },
     );
-    const stop = setTimeout(() => child.kill("SIGINT"), durationMs);
-    const abandon = setTimeout(() => child.kill("SIGKILL"), durationMs + 10_000);
+    let stop: NodeJS.Timeout | undefined;
+    const abandon = setTimeout(() => child.kill("SIGKILL"), durationMs + 30_000);
+    let output = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      output = (output + chunk.toString("utf8")).slice(-2000);
+      if (stop !== undefined || !output.includes("Recording started")) return;
+      stop = setTimeout(() => child.kill("SIGINT"), durationMs);
+      onStart();
+    });
     const finish = (): void => {
       clearTimeout(stop);
       clearTimeout(abandon);

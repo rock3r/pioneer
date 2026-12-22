@@ -67,6 +67,39 @@ describe("iOS driver", () => {
     expect(capture.elements).toHaveLength(1);
   }, 30_000);
 
+  it("discards a recording when another app appears and leaves again", async () => {
+    let front = 42;
+    let recorded = false;
+    const run: CommandRunner = async (_executable, args) => {
+      if (args.includes("list"))
+        return Buffer.from(
+          JSON.stringify({ devices: { r: [{ udid: "U", name: "iPhone", state: "Booted" }] } }),
+        );
+      if (args.includes("launch")) return Buffer.from("app.test: 42\n");
+      if (args[0] === "describe-ui")
+        return Buffer.from(JSON.stringify([{ ...TREE[0], pid: front }]));
+      return Buffer.from("");
+    };
+    const driver = await createIosDriver({
+      udid: "U",
+      bundleId: "app.test",
+      run,
+      recordVideo: async (_udid, _file, _durationMs, onStart) => {
+        onStart();
+        await new Promise((resolve) => setTimeout(resolve, 3500));
+        recorded = true;
+      },
+    });
+    await driver.launch();
+    const recording = driver.record(async () => {
+      front = 7;
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      front = 42;
+    });
+    await expect(recording).rejects.toThrow(/recording was discarded/);
+    expect(recorded).toBe(true);
+  }, 20_000);
+
   it("restores appearance and text size", async () => {
     const calls: string[] = [];
     const run: CommandRunner = async (executable, args) => {

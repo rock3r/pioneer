@@ -19,7 +19,7 @@ const PAGE = `<!doctype html><meta name=viewport content="width=device-width"><t
 <style>body{font:16px/24px sans-serif;background:#fff;color:#000;margin:16px;height:3000px}
 small{color:#aaa}#box{width:80px;height:80px;background:red;transition:transform 200ms}
 #box.on{transform:translateX(150px)}@media(prefers-color-scheme:dark){body{background:#111;color:#eee}}</style>
-<h1>Hello</h1><small>Faint text</small>
+<h1>Hello</h1><small>Faint text</small><div style="opacity:.2"><p>Ghost text</p></div>
 <button onclick="document.querySelector('h1').textContent='Pressed'">Press me</button>
 <button id=m onclick="document.querySelector('#box').classList.toggle('on')">Move</button><div id=box></div>
 <input aria-label="Name"><input type=password aria-label=Secret value=hunter2><div id=s></div><script>document.querySelector("#s").attachShadow({mode:"open"}).innerHTML="<input type=password aria-label=Shadow value=hunter2>"</script><a href="https://example.com/">Leave</a>
@@ -62,6 +62,8 @@ describe.skipIf(chrome === undefined)("web driver", () => {
     expect(decodePng(capture.png).width).toBe(capture.size.width * 2);
     const faint = capture.elements.find((entry) => entry.name === "Faint text");
     expect(faint?.style).toMatch(/contrast 2\.3:1/);
+    const ghost = capture.elements.find((entry) => entry.name === "Ghost text");
+    expect(ghost?.style).toContain("contrast not measurable");
     expect(JSON.stringify(capture.elements)).not.toContain("hunter2");
     expect(capture.elements.some((entry) => entry.name === "Shadow")).toBe(true);
     expect(capture.elements.some((entry) => entry.name === "Far below")).toBe(false);

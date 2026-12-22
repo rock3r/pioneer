@@ -296,7 +296,7 @@ The target stays fixed:
 
 - Web runs use a temporary Chrome profile without the operator's cookies. Top-level navigation outside the target's origin is blocked, new tabs are closed and downloads are denied. The page itself can send requests as usual. DevTools uses inherited pipes, so there is no debugging port.
 - On Android, Pioneer lists the visible windows before and after each capture. If a window belongs to another app, the notification shade is open, or the owner is unknown, it withholds the screenshot and the element list and refuses input. This includes split screen and picture-in-picture. System permission, share and photo-picker surfaces are allowed. During a recording it checks several times a second and discards the recording if another window appeared.
-- On iOS, Pioneer compares the front process with the process that it launched, before and after each capture. It withholds everything when they differ or either is unknown.
+- On iOS, Pioneer compares the front process with the process that it launched, before and after each capture. It withholds everything when they differ or either is unknown. During a recording it checks about once a second and discards the recording if another process was in front. An app that appears for less than that can be missed.
 - A physical device is used only when the caller names its serial or UDID.
 - Pioneer stops only a desktop app that it started.
 
