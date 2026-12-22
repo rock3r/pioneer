@@ -30,7 +30,7 @@ Each client defines installation and marketplace behavior. Point its installer a
 Validate the portable manifest, shared Agent Skill, and cross-manifest identity with the offline repository contract test:
 
 ```bash
-npm test -- src/branding.test.ts
+pnpm exec vitest run src/branding.test.ts
 ```
 
 ## Codex definition

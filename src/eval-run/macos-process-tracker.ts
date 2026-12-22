@@ -19,7 +19,7 @@ export interface MacosEvalProcessOperations {
 
 const PS_FORMAT = "pid=,ppid=,pgid=,uid=,stat=,lstart=";
 const PS_ROW =
-  /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s*$/;
+  /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s*$/;
 const MAX_INSPECTED_PIDS = 128;
 
 function readSystemProcessMetadata(
@@ -50,7 +50,8 @@ export function parseMacosProcessTable(output: string): readonly MacosEvalProces
     const pid = Number(rawPid);
     const parentPid = Number(rawParent);
     const groupId = Number(rawGroup);
-    const userId = Number(rawUser);
+    // ps prints user IDs as signed 32-bit numbers, so `nobody` appears as -2.
+    const userId = Number(rawUser) >>> 0;
     const startedAt = Date.parse(`${started} UTC`);
     if (
       ![pid, parentPid, groupId, userId, startedAt].every(Number.isSafeInteger) ||

@@ -69,7 +69,12 @@ function selectDecisionModel(
   const matches = (runtime?.models ?? []).filter(
     ({ provider, id }) => `${provider}/${id}`.toLowerCase() === model.toLowerCase(),
   );
-  const match = matches.find(({ provider, id }) => `${provider}/${id}` === model) ?? matches[0];
+  const exact = matches.find(({ provider, id }) => `${provider}/${id}` === model);
+  if (exact === undefined && matches.length > 1)
+    throw new Error(
+      "[COMMENT_PI_DECISION_AMBIGUOUS] Several decision models match this name when letter case is ignored. Copy the exact name from `pioneer models --type decision`.",
+    );
+  const match = exact ?? matches[0];
   if (match?.available === true) return match;
   if (match !== undefined)
     throw new Error(

@@ -98,6 +98,22 @@ describe("Pi comment scoring by model type", () => {
     expect(old.scored.size).toBe(2);
   });
 
+  it("rejects a name that matches several decision models only by letter case", async () => {
+    const upper = { ...decision, id: "Jev-Latest" };
+    const ambiguous = decisionRuntime([upper, decision]);
+    vi.mocked(openPiDecisionRuntime).mockResolvedValue(ambiguous);
+    const result = await run("typesafe/JEV-LATEST");
+    expect(String(result.error)).toContain("[COMMENT_PI_DECISION_AMBIGUOUS]");
+    expect(ambiguous.classify).not.toHaveBeenCalled();
+    expect(createPiCommentScorer).not.toHaveBeenCalled();
+    expect(ambiguous.close).toHaveBeenCalledOnce();
+
+    const exact = decisionRuntime([upper, decision]);
+    vi.mocked(openPiDecisionRuntime).mockResolvedValue(exact);
+    expect((await run("typesafe/jev-latest")).types).toEqual(["decision"]);
+    expect(exact.classify.mock.calls[0]?.[0]).toEqual(decision);
+  });
+
   it("skips decision discovery when chat is explicit", async () => {
     expect((await run("typesafe/jev-latest", "chat")).types).toEqual(["chat"]);
     expect(openPiDecisionRuntime).not.toHaveBeenCalled();

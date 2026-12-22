@@ -2,8 +2,8 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "pioneer",
   "displayName": "Pioneer",
-  "version": "0.6.0",
-  "description": "Delegate Pi code reviews with native sandboxing on macOS and Linux.",
+  "version": "0.7.0",
+  "description": "Delegate sandboxed code reviews to Pi on macOS and Linux, and check changed comments for skipped work.",
   "author": {
     "name": "Pioneer contributors"
   },

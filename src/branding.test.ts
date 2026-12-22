@@ -49,7 +49,8 @@ describe("Pioneer distribution identity", () => {
       $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
       name: "pioneer",
       version: packageManifest.version,
-      description: "Delegate Pi code reviews with native sandboxing on macOS and Linux.",
+      description:
+        "Delegate sandboxed code reviews to Pi on macOS and Linux, and check changed comments for skipped work.",
       author: {
         name: "Pioneer contributors",
       },
@@ -103,7 +104,12 @@ describe("Pioneer distribution identity", () => {
     ]);
 
     expect(workflow).toMatch(
-      /verify-package:[\s\S]*os: \[ubuntu-latest, macos-latest, windows-latest\][\s\S]*npm run package:smoke -- release/,
+      /verify-package:[\s\S]*os: \[ubuntu-latest, macos-latest, windows-latest\][\s\S]*pnpm run package:smoke release/,
+    );
+    // package:smoke builds first, so the job needs pnpm and the development dependencies.
+    const verifyPackage = /\n {2}verify-package:\n([\s\S]*?)\n {2}\S/.exec(workflow)?.[1];
+    expect(verifyPackage).toMatch(
+      /pnpm\/action-setup[\s\S]*pnpm install --frozen-lockfile[\s\S]*pnpm run package:smoke release/,
     );
     expect(releasing).toContain("installs the tested-maximum real Pi npm package");
     expect(releasing).toContain("npm's generated `pi.cmd`");
