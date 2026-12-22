@@ -5,11 +5,15 @@ const classified = {
   excuse_skipped_ask: 0.25,
   dismissed_edge_case: 0,
   in_scope_todo: 0.85,
+  unverified_assumption: 0.1,
+  cut_corner: 0.1,
 };
 const answers = {
   excuse_skipped_ask: { type: "noul", noul: 0.25, confidence: 0.75 },
   dismissed_edge_case: { type: "noul", noul: 0 },
   in_scope_todo: { type: "noul", noul: 0.85 },
+  unverified_assumption: { type: "noul", noul: 0.1 },
+  cut_corner: { type: "noul", noul: 0.1 },
 };
 const comment = {
   path: "source.ts",

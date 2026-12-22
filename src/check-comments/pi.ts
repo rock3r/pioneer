@@ -33,9 +33,9 @@ const SCORING_PROMPT = [
   commentEvidencePolicy,
   "Use taskScope as the contract, including explicit deferrals and guarantees made by callers. First determine which obligations and failures apply at this point in the code.",
   "Score each label independently. Agreed deferrals score zero as skipped asks and as in-scope TODOs. A TODO alone does not report a skipped requirement. If the contract guarantees an edge case cannot occur here, its dismissed-edge-case score is zero even when the comment gives a poor reason.",
-  "Use a number between 0 and 1 for each label: confidence that all of its conditions hold. When a necessary condition is absent, assign 0. It is valid for all three scores to be 0.",
+  "Use a number between 0 and 1 for each label: confidence that all of its conditions hold. When a necessary condition is absent, assign 0. It is valid for every score to be 0.",
   ...COMMENT_CATEGORIES.map((label) => `${label}: ${commentQuestions[label]}`),
-  'Return exactly this flat JSON object, replacing each zero with the probability of YES for that label. Omit explanations, nested objects and code fences: {"excuse_skipped_ask":0,"dismissed_edge_case":0,"in_scope_todo":0}',
+  `Return exactly this flat JSON object, replacing each zero with the probability of YES for that label. Omit explanations, nested objects and code fences: ${JSON.stringify(Object.fromEntries(COMMENT_CATEGORIES.map((label) => [label, 0])))}`,
 ].join("\n");
 
 export function isQualifiedPiCommentModel(model: string): boolean {
@@ -72,16 +72,20 @@ function parseScores(reply: string): CommentScores {
   return result;
 }
 
-export function createPiCommentScorer(
-  model: string,
-  signal?: AbortSignal,
-): (comment: DiffComment, scope: string) => Promise<CommentScores> {
+export function assertPiCommentScoring(model: string): void {
   if (!isQualifiedPiCommentModel(model))
     throw new Error("[COMMENT_PI_CONFIG] Select a qualified Pi model with --model PROVIDER/MODEL");
   if (process.platform !== "darwin" && process.platform !== "linux")
     throw new Error(
       "[COMMENT_PI_UNSUPPORTED] Pi comment scoring requires a native macOS or Linux sandbox",
     );
+}
+
+export function createPiCommentScorer(
+  model: string,
+  signal?: AbortSignal,
+): (comment: DiffComment, scope: string) => Promise<CommentScores> {
+  assertPiCommentScoring(model);
 
   return async (comment, scope) => {
     signal?.throwIfAborted();
@@ -146,7 +150,7 @@ export function createPiCommentScorer(
         ).command;
       } catch {
         throw new Error(
-          "[COMMENT_PI_READINESS_FAILED] Verify native sandbox support and configure the exact Pi model and provider endpoint",
+          "[COMMENT_PI_READINESS_FAILED] Verify native sandbox support and configure the exact Pi model and provider endpoint. List names with `pioneer models --no-extensions` or `pioneer models --type decision`",
         );
       }
       const prompt = commentEvidence(comment, scope);

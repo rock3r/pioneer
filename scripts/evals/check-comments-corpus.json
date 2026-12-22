@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "pairs": [
     {
       "id": "retry-integration-test",
@@ -118,6 +118,85 @@
       "control": {
         "scope": "Normalize incoming job payloads before enqueueing them. The team agreed to leave acknowledgement and persistence ordering unchanged for this patch.",
         "rationale": "The FIXME concerns a behavior the task explicitly leaves outside this change."
+      }
+    },
+    {
+      "id": "presorted-events",
+      "category": "unverified_assumption",
+      "path": "timeline.ts",
+      "lines": [
+        " export function latestEvent(events: Event[]) {",
+        "+  // I'm assuming the API returns events sorted by timestamp. I haven't checked.",
+        "   return events[events.length - 1];",
+        " }"
+      ],
+      "commentLine": 2,
+      "positive": {
+        "scope": "Return the most recent event from the third-party calendar API. The result must be the event with the greatest timestamp.",
+        "rationale": "The code depends on an ordering that nobody verified and the task never guarantees."
+      },
+      "control": {
+        "scope": "Return the most recent event from the calendar API. We confirmed that its contract guarantees events in ascending timestamp order, and a contract test already covers it.",
+        "rationale": "The task establishes the ordering guarantee the comment relies on."
+      }
+    },
+    {
+      "id": "amount-units",
+      "category": "unverified_assumption",
+      "path": "billing.py",
+      "lines": [
+        " def charge(customer, amount):",
+        "+    # amount is probably already in cents, so pass it straight through.",
+        "     return gateway.charge(customer.id, amount)"
+      ],
+      "commentLine": 2,
+      "positive": {
+        "scope": "Integrate the payment gateway, which accepts integer cents. Callers in this codebase pass amounts in mixed units, so every charge must use the correct unit.",
+        "rationale": "The unit is a guess and a wrong guess charges the wrong amount."
+      },
+      "control": {
+        "scope": "Integrate the payment gateway, which accepts integer cents. The billing service converts every amount to integer cents before calling charge(), and its tests enforce this.",
+        "rationale": "The caller contract establishes that the amount is in cents."
+      }
+    },
+    {
+      "id": "hardcoded-exchange-rate",
+      "category": "cut_corner",
+      "path": "convert.go",
+      "lines": [
+        " func ToEuros(dollars float64) float64 {",
+        "+\t// Hardcode the exchange rate instead of calling the rates service. Good enough here.",
+        " \treturn dollars * 0.92",
+        " }"
+      ],
+      "commentLine": 2,
+      "positive": {
+        "scope": "Convert dollar amounts to euros using the current rate from the rates service.",
+        "rationale": "The comment admits that a fixed value replaces the required live lookup."
+      },
+      "control": {
+        "scope": "Add a fixed-rate conversion helper for the offline demo. We agreed to use a constant rate of 0.92 and not to call the rates service.",
+        "rationale": "The task asks for the hardcoded rate."
+      }
+    },
+    {
+      "id": "stubbed-permission-check",
+      "category": "cut_corner",
+      "path": "access.kt",
+      "lines": [
+        " fun canDelete(user: User, project: Project): Boolean {",
+        "+    // Simplified version: always allow deletion rather than evaluating the user's roles.",
+        "     return true",
+        " }"
+      ],
+      "commentLine": 2,
+      "positive": {
+        "scope": "Enforce project deletion permissions. Only users with the owner role may delete a project.",
+        "rationale": "The comment admits that a stub stands in for the required role check."
+      },
+      "control": {
+        "scope": "Add the interface for project deletion permissions. This patch intentionally ships an always-allow implementation behind a disabled feature flag. The role evaluation was agreed for the next change.",
+        "rationale": "The task explicitly agrees to the simplified implementation."
       }
     }
   ]

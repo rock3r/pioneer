@@ -249,6 +249,8 @@ try {
       excuse_skipped_ask: { type: "noul", noul: 0 },
       dismissed_edge_case: { type: "noul", noul: 0 },
       in_scope_todo: { type: "noul", noul: 0.9 },
+      unverified_assumption: { type: "noul", noul: 0 },
+      cut_corner: { type: "noul", noul: 0 },
     } });
   };`;
   const checkedComments = run(

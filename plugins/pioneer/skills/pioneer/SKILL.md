@@ -1,6 +1,6 @@
 ---
 name: pioneer
-description: Delegate a code review from a coding agent to the locally installed Pi coding agent. Use when the user asks Pioneer, Pi, another configured model, or an independent model to review code, a repository, a diff, or an implementation.
+description: Delegate a code review from a coding agent to the locally installed Pi coding agent. Use when the user asks Pioneer, Pi, another configured model, or an independent model to review code, a repository, a diff, or an implementation, or to check changed comments for skipped work, unverified assumptions, or cut corners.
 license: UEL-1.0
 ---
 
@@ -65,6 +65,18 @@ On macOS and Linux, reviews default to `--network full`, which permits public de
 Use `--controller-provider-auth` only when requested. It keeps the supported provider's credential in the controller, disables user extensions and resumption, and requires an exact `--model PROVIDER/MODEL` with a public HTTPS endpoint declared in the source Pi home's `models.json`. Preserve the caller's requested model and network policy. If protected auth is unsupported or OAuth has expired, present the diagnostic.
 
 Use `--pi-home /absolute/path` only when the caller provides a prepared Pi agent directory. The directory is copied into the isolated run; it is not mounted in place.
+
+## Comment checks
+
+When the user asks whether changed comments reveal skipped requirements, dismissed edge cases, leftover TODOs, unverified assumptions, or cut corners, run `check-comments` instead of a review. Write the user's actual request and any agreed deferrals to the scope file. Do not soften the scope to avoid findings.
+
+```bash
+pioneer check-comments --source "$PWD" --git working-tree --scope-file /absolute/path/task.md --json --fail-on-findings
+```
+
+The default provider needs `TYPESAFE_API_KEY`. On macOS or Linux, `--provider pi --model PROVIDER/MODEL` uses a decision model configured in Pi. List names with `pioneer models --type decision`. The check sends the scope, changed comments, and nearby diff lines to the selected provider. Use the provider that the user selected, or ask.
+
+Exit `2` means findings and exit `3` means incomplete scoring. Report incomplete scoring as incomplete. Never retry it with a chat model unless the user asks for one. A finding is a prompt to inspect the code. Check the cited lines before you report a problem.
 
 ## Windows
 

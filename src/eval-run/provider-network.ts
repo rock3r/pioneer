@@ -42,6 +42,14 @@ const standardHosts = new Map([
   ["groq", "api.groq.com"],
   ["xai", "api.x.ai"],
   ["deepseek", "api.deepseek.com"],
+  ["typesafe", "api.typesafe.ai"],
+  ["cloudflare-workers-ai", "api.cloudflare.com"],
+  ["vercel-ai-gateway", "ai-gateway.vercel.sh"],
+  ["opencode", "opencode.ai"],
+  ["opencode-go", "opencode.ai"],
+  ["baseten", "inference.baseten.co"],
+  // Pi reads the plan-specific API host (individual, business or enterprise) from the token.
+  ["github-copilot", "*.githubcopilot.com"],
 ]);
 
 // Pi's built-in OAuth refresh endpoints can differ from its model API endpoints.
@@ -50,6 +58,7 @@ const oauthIssuers = new Map([
   ["openai", "auth.openai.com"],
   ["openai-codex", "auth.openai.com"],
   ["xai", "auth.x.ai"],
+  ["github-copilot", "api.github.com"],
 ]);
 
 export interface PreparedProviderNetwork {
@@ -139,15 +148,21 @@ function resolveProviderEndpoint(
   const modelId = selection?.toLowerCase().startsWith(`${provider.toLowerCase()}/`)
     ? selection.slice(provider.length + 1)
     : (selection ?? settings.defaultModel);
-  const model = configuredModels(entry).find(
+  // models.json can give a chat model and a decision model of one provider the same ID.
+  const matches = configuredModels(entry).filter(
     (candidate) =>
       typeof modelId === "string" &&
       typeof candidate.id === "string" &&
       candidate.id.toLowerCase() === modelId.toLowerCase(),
   );
-  const endpoint = model?.baseUrl ?? entry.baseUrl;
-  let host = standardHosts.get(provider);
-  if (endpoint !== undefined) {
+  const hosts = new Set<string>();
+  for (const model of matches.length === 0 ? [{}] : matches) {
+    const endpoint = record(model).baseUrl ?? entry.baseUrl;
+    if (endpoint === undefined) {
+      const host = standardHosts.get(provider);
+      if (host !== undefined) hosts.add(host);
+      continue;
+    }
     if (typeof endpoint !== "string") throw new Error("Invalid provider endpoint");
     const url = URL.parse(endpoint);
     if (
@@ -159,15 +174,15 @@ function resolveProviderEndpoint(
       !url.hostname
     )
       throw new Error("Invalid provider endpoint");
-    host = url.hostname;
+    hosts.add(url.hostname);
   }
-  if (!host) {
+  if (hosts.size === 0) {
     if (discovery || policy.allowHosts?.length) return { policy, provider };
     throw new Error(
       "Unknown provider endpoint. Configure models.json baseUrl or pass --allow-host.",
     );
   }
-  return { policy: { ...policy, providerHosts: [host] }, provider };
+  return { policy: { ...policy, providerHosts: [...hosts] }, provider };
 }
 
 export async function prepareProviderNetwork(

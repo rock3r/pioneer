@@ -2,7 +2,9 @@
 
 Pioneer checks Pi's command-line interface against a versioned contract. [`pi-compatibility.json`](../pi-compatibility.json) defines the supported range and required capabilities.
 
-Pioneer supports Pi `0.80.6` through `1.9.0`, inclusive. Older versions fail with `PI_VERSION_TOO_OLD`. Newer semantic versions continue with `PI_VERSION_UNTESTED` on stderr and in doctor machine output. Resume requires the current Pi version to match the stored version exactly.
+Pioneer supports Pi `0.80.6` through `1.11.0`, inclusive. Older versions fail with `PI_VERSION_TOO_OLD`. Newer semantic versions continue with `PI_VERSION_UNTESTED` on stderr and in doctor machine output. Resume requires the current Pi version to match the stored version exactly.
+
+Decision models need Pi `0.99.0` or newer. On older supported versions, `pioneer models --type decision` and `check-comments --pi-model-type decision` fail with an actionable error. Everything else works.
 
 ## Why the minimum is 0.80.6
 

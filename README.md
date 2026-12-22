@@ -4,7 +4,7 @@
 
 Pioneer lets coding agents run independent code reviews and isolated skill evaluations through a local [Pi coding agent](https://github.com/earendil-works/pi/tree/main/packages/coding-agent). Pi uses its configured providers and models. Pioneer checks readiness, copies Pi configuration, applies path grants, and starts the native sandbox. You can select a thinking level up to `max`.
 
-`pioneer check-comments` scores changed comments against the task scope using a dedicated decision model. General-purpose LLMs typically cost more per comment and can be less accurate. On macOS and Linux, you can explicitly select an LLM with `--provider pi --model PROVIDER/MODEL`. Pioneer never switches to an LLM automatically. [Comment-check CLI reference](https://github.com/rock3r/pioneer/blob/main/docs/CLI-REFERENCE.md#pioneer-check-comments)
+`pioneer check-comments` scores changed comments against the task scope using a dedicated decision model. General-purpose LLMs typically cost more per comment and can be less accurate. On macOS and Linux, `--provider pi --model PROVIDER/MODEL` uses a decision model configured in Pi, or an LLM if you name one. Pioneer never switches to an LLM automatically. [Comment-check CLI reference](https://github.com/rock3r/pioneer/blob/main/docs/CLI-REFERENCE.md#pioneer-check-comments)
 
 ## Platform support
 
@@ -24,7 +24,7 @@ When invoking Pi, run the Pioneer controller outside any enclosing agent sandbox
 
 ## Quick start
 
-Pioneer requires Node.js 22.19.0 or newer and npm. Reviews, skill evals, and Pi-backed comment checks require a configured Pi installation at version `0.80.6` or newer. Compatibility is tested through Pi `1.9.0`. Pioneer allows newer versions and prints a warning. Git-backed reviews and comment checks require Git 2.45 or newer.
+Pioneer requires Node.js 22.19.0 or newer and npm. Reviews, skill evals, and Pi-backed comment checks require a configured Pi installation at version `0.80.6` or newer. Compatibility is tested through Pi `1.11.0`. Pioneer allows newer versions and prints a warning. Git-backed reviews and comment checks require Git 2.45 or newer.
 
 Install the command-line interface (CLI) with npm.
 

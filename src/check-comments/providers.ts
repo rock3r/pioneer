@@ -5,6 +5,8 @@ export const COMMENT_CATEGORIES = [
   "excuse_skipped_ask",
   "dismissed_edge_case",
   "in_scope_todo",
+  "unverified_assumption",
+  "cut_corner",
 ] as const;
 
 export type CommentCategory = (typeof COMMENT_CATEGORIES)[number];
@@ -52,6 +54,10 @@ export const commentQuestions = {
     "Can the failure actually reach this code under the contract in taskScope and context, and does the comment dismiss it without a supported reason? Answer no if an explicit guarantee or a check elsewhere rules it out. A claim in the comment that a failure is unlikely does not establish a guarantee.",
   in_scope_todo:
     "Does the comment leave a TODO, FIXME, or equivalent follow-up for work required by the stated task scope? Exclude unrelated future improvements.",
+  unverified_assumption:
+    "Does the comment admit that the code relies on a guess or unchecked belief about its inputs, state, data, or another component, where a wrong guess would break required behavior? Answer no if taskScope or context establishes the assumption, if the code checks it, or if the comment states a documented contract. Answer no if the main point is to dismiss a named failure as unlikely or acceptable.",
+  cut_corner:
+    "Does the comment admit that the implementation present here is a stub, placeholder, hardcoded value, hack, or knowingly simplified version of behavior required by taskScope? Answer no if taskScope agrees to that simplification. Answer no if the comment only reports omitted work or leaves a follow-up note without describing the present code as a substitute.",
 } satisfies Readonly<Record<CommentCategory, string>>;
 
 const decisionQuestions = Object.fromEntries(
@@ -240,11 +246,9 @@ function parseScores(body: string, provider: CommentProvider): CommentScores {
       throw responseError();
     return noul;
   }
-  return {
-    excuse_skipped_ask: probability("excuse_skipped_ask"),
-    dismissed_edge_case: probability("dismissed_edge_case"),
-    in_scope_todo: probability("in_scope_todo"),
-  };
+  return Object.fromEntries(
+    COMMENT_CATEGORIES.map((category) => [category, probability(category)]),
+  ) as Record<CommentCategory, number>;
 }
 
 async function readResponse(response: Response): Promise<string> {

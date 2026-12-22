@@ -138,7 +138,7 @@ For compatible models, `--controller-provider-auth` keeps the credential in the 
 
 ## Check changed comments
 
-This example checks staged comments against the task scope in `task.md`.
+Comments can show that a change skips a requirement, dismisses an edge case, leaves required work for later, relies on an unverified guess, or cuts a corner. This example checks staged comments against the task scope in `task.md`.
 
 ```bash
 pioneer check-comments --source . --git staged --scope-file task.md --json --fail-on-findings
@@ -146,7 +146,20 @@ pioneer check-comments --source . --git staged --scope-file task.md --json --fai
 
 The default direct decision API receives the task scope, candidate comments, and nearby diff context. Direct decision APIs run independently of Pi and work on Windows.
 
-Prefer a dedicated decision model for routine checks. General-purpose LLMs typically cost more per comment and can miss findings or flag valid comments. On macOS or Linux, you can explicitly choose an LLM as a fallback by passing `--provider pi --model PROVIDER/MODEL` with a qualified name from `pioneer models --no-extensions`. Pi runs without tools in the native sandbox and returns self-estimated scores. If a decision API fails, Pioneer reports incomplete scoring. CI jobs and agent integrations must never automatically retry with an LLM.
+On macOS or Linux, you can use a decision model already configured in Pi `0.99.0` or newer. List the available names, then pass one with `--provider pi`:
+
+```bash
+pioneer models --type decision
+```
+
+```bash
+pioneer check-comments --source . --git staged --scope-file task.md \
+  --provider pi --model typesafe/jev-latest --json --fail-on-findings
+```
+
+Pioneer uses credentials stored in Pi. API-key environment variables do not reach the sandbox.
+
+Prefer a dedicated decision model for routine checks. General-purpose LLMs typically cost more per comment and can miss findings or flag valid comments. You can explicitly choose an LLM by passing a qualified name from `pioneer models --no-extensions`. Pi runs without tools in the native sandbox and returns self-estimated scores. If a decision API fails, Pioneer reports incomplete scoring. CI jobs and agent integrations must never automatically retry with an LLM.
 
 A completed check with findings exits `2` when you pass `--fail-on-findings`. Incomplete scoring exits `3`. [Comment-check CLI reference](../docs/CLI-REFERENCE.md#pioneer-check-comments)
 
