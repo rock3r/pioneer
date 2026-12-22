@@ -24,6 +24,7 @@ const CONCURRENCY = 4;
 /** Compiled worker modules staged in the run's private read-only directory. */
 export const DECISION_WORKER_FILES: readonly (readonly [string, string])[] = [
   ["pi-decision-worker.js", "decision-worker.mjs"],
+  ["pi-decision-close.js", "pi-decision-close.js"],
   ["pi-auth-client.js", "pi-auth-client.js"],
   ["pi-provider-id.js", "pi-provider-id.js"],
 ];
