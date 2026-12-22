@@ -6,16 +6,16 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 function packageRoot(candidate: string): string {
-  const parts = candidate.split(path.sep);
+  const parts = candidate.split(path.posix.sep);
   const cellar = parts.indexOf("Cellar");
   if (cellar >= 0 && parts.length > cellar + 2) {
-    return parts.slice(0, cellar + 3).join(path.sep) || path.sep;
+    return parts.slice(0, cellar + 3).join(path.posix.sep) || path.posix.sep;
   }
-  const optPrefix = `${path.sep}opt${path.sep}homebrew${path.sep}opt${path.sep}`;
+  const optPrefix = `${path.posix.sep}opt${path.posix.sep}homebrew${path.posix.sep}opt${path.posix.sep}`;
   if (candidate.startsWith(optPrefix) && parts.length > 4) {
-    return parts.slice(0, 5).join(path.sep) || path.sep;
+    return parts.slice(0, 5).join(path.posix.sep) || path.posix.sep;
   }
-  return path.dirname(candidate);
+  return path.posix.dirname(candidate);
 }
 
 const HOMEBREW_PREFIX = "/opt/homebrew/";
@@ -89,16 +89,16 @@ export async function macosRuntimeReadPaths(
     for (const [file, inherited] of pending) {
       const { libraries, rpaths } = commands.get(file) ?? { libraries: [], rpaths: [] };
       const expand = (value: string): string =>
-        path.normalize(
+        path.posix.normalize(
           value
-            .replace(/^@loader_path(?=\/|$)/, path.dirname(file))
-            .replace(/^@executable_path(?=\/|$)/, path.dirname(main)),
+            .replace(/^@loader_path(?=\/|$)/, path.posix.dirname(file))
+            .replace(/^@executable_path(?=\/|$)/, path.posix.dirname(main)),
         );
       const searched = [...rpaths.map(expand), ...inherited];
       for (const library of libraries) {
         const absolute = library.startsWith("/");
         const candidates = library.startsWith("@rpath/")
-          ? searched.map((rpath) => path.join(rpath, library.slice("@rpath/".length)))
+          ? searched.map((rpath) => path.posix.join(rpath, library.slice("@rpath/".length)))
           : [expand(library)];
         for (const candidate of candidates) {
           if (!candidate.startsWith(HOMEBREW_PREFIX)) continue;
