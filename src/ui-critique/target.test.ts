@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import type { CommandRunner } from "./driver.js";
+import { parseTarget, resolveTarget } from "./target.js";
+
+const devices =
+  (adb: string, simulators: object[] = []): CommandRunner =>
+  async (executable) =>
+    Buffer.from(executable === "adb" ? adb : JSON.stringify({ devices: { runtime: simulators } }));
+
+describe("UI critique targets", () => {
+  it.each([
+    ["android:com.example.app", { kind: "android", app: "com.example.app" }],
+    [
+      "android:com.example.app@192.168.1.2:4000",
+      { kind: "android", app: "com.example.app", device: "192.168.1.2:4000" },
+    ],
+    ["ios:com.example.App@ABC-1", { kind: "ios", app: "com.example.App", device: "ABC-1" }],
+    ["http://localhost:3000/a@b", { kind: "web", url: "http://localhost:3000/a@b" }],
+    ["desktop:4312", { kind: "desktop", pid: 4312 }],
+    ["desktop:/opt/demo/run", { kind: "desktop", command: "/opt/demo/run" }],
+  ])("parses %s", (text, expected) => {
+    expect(parseTarget(text)).toEqual(expected);
+  });
+
+  it.each(["", "android:", "android:-x", "ios:", "desktop:run", "desktop:0", "ftp://x"])(
+    "rejects %j",
+    (text) => {
+      expect(() => parseTarget(text)).toThrow(/UI_CRITIQUE_TARGET_INVALID/);
+    },
+  );
+
+  it("picks the only emulator and never a physical device", async () => {
+    const both = "List of devices attached\nR5CX\tdevice\nemulator-5554\tdevice\n";
+    const target = parseTarget("android:com.example.app");
+    expect(await resolveTarget(target, devices(both))).toMatchObject({ device: "emulator-5554" });
+    await expect(
+      resolveTarget(target, devices("List of devices attached\nR5CX\tdevice\n")),
+    ).rejects.toThrow(/R5CX/);
+    const two = `${both}emulator-5556\tdevice\n`;
+    await expect(resolveTarget(target, devices(two))).rejects.toThrow(/emulator-5556/);
+  });
+
+  it("tells a stopped simulator from a physical iOS device", async () => {
+    const listed = [
+      { udid: "A", name: "iPhone", state: "Shutdown" },
+      { udid: "B", name: "iPad", state: "Booted" },
+    ];
+    const run = devices("", listed);
+    expect(await resolveTarget(parseTarget("ios:app.test"), run)).toMatchObject({ device: "B" });
+    await expect(resolveTarget(parseTarget("ios:app.test@A"), run)).rejects.toThrow(/not booted/);
+    expect(await resolveTarget(parseTarget("ios:app.test@PHONE"), run)).toMatchObject({
+      device: "PHONE",
+      physical: true,
+    });
+  });
+});

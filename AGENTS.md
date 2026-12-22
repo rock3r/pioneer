@@ -2,7 +2,7 @@
 
 ## Project overview
 
-Pioneer is a local task-delegation bridge that lets coding agents use the installed Pi coding agent safely and conveniently. Its current task surfaces are read-only code reviews and isolated skill-eval runs. It uses Pi's configured providers and models, including model-specific thinking levels.
+Pioneer is a local task-delegation bridge that lets coding agents use the installed Pi coding agent safely and conveniently. Its current task surfaces are read-only code reviews, isolated skill-eval runs, and UI critiques of running apps. It uses Pi's configured providers and models, including model-specific thinking levels.
 
 The implementation stack is Node.js 22 with strict TypeScript. Pi is controlled through its JSON-lines RPC protocol; integrations should share one core rather than duplicating review logic.
 

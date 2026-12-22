@@ -1,6 +1,6 @@
 # Agent integrations
 
-The portable Agent Plugins package and the Codex and Claude Code adapters load the same `pioneer` skill. It calls the locally installed CLI for review and comment-check requests and preserves its fail-closed behavior.
+The portable Agent Plugins package and the Codex and Claude Code adapters load the same `pioneer` and `ui-critique` skills. They call the locally installed CLI for review, comment-check and UI critique requests and preserves its fail-closed behavior.
 
 Install and configure Pi first. Install the Pioneer CLI, or build and link a trusted checkout. Confirm that the agent's `PATH` contains both commands:
 

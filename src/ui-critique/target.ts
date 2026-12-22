@@ -1,0 +1,223 @@
+import path from "node:path";
+import { isRecord } from "../deep-review/validate.js";
+import { androidCliAvailable, createAndroidDriver } from "./android-driver.js";
+import {
+  type CommandRunner,
+  runCommand,
+  UiDriverError,
+  type UiDriverSource,
+  type UiPlatform,
+} from "./driver.js";
+import { createIosDriver } from "./ios-driver.js";
+import { ffmpegAvailable } from "./motion.js";
+import { createSpectreDriver } from "./spectre-driver.js";
+import { createWebDriver, findChrome } from "./web-driver.js";
+
+export type UiTargetSpec =
+  | { readonly kind: "android"; readonly app: string; readonly device?: string }
+  | {
+      readonly kind: "ios";
+      readonly app: string;
+      readonly device?: string;
+      readonly physical?: boolean;
+    }
+  | { readonly kind: "web"; readonly url: string }
+  | { readonly kind: "desktop"; readonly pid?: number; readonly command?: string };
+
+export interface AvailableTargets {
+  readonly android: readonly { readonly serial: string; readonly emulator: boolean }[];
+  /** Google's android CLI, preferred over uiautomator when present. */
+  readonly androidCli: boolean;
+  readonly ios: readonly { readonly udid: string; readonly name: string }[];
+  readonly web: { readonly chrome: boolean };
+  readonly desktop: { readonly spectre: boolean };
+  /** Needed to record motion on Android, iOS and desktop targets. */
+  readonly ffmpeg: boolean;
+}
+
+const DESKTOP_PLATFORMS = ["macos", "windows", "gnome", "kde"] as const;
+type DesktopPlatform = (typeof DESKTOP_PLATFORMS)[number];
+
+function invalid(message: string): UiDriverError {
+  return new UiDriverError("UI_CRITIQUE_TARGET_INVALID", message);
+}
+
+export function parseTarget(text: string): UiTargetSpec {
+  if (/^https?:\/\//i.test(text)) return { kind: "web", url: text };
+  const mobile = /^(android|ios):([A-Za-z][\w.-]*)(?:@([\w.:-]+))?$/.exec(text);
+  if (mobile?.[2] !== undefined) {
+    const device = mobile[3] === undefined ? {} : { device: mobile[3] };
+    return { kind: mobile[1] === "ios" ? "ios" : "android", app: mobile[2], ...device };
+  }
+  if (text.startsWith("desktop:")) {
+    const value = text.slice("desktop:".length);
+    if (/^[1-9]\d{0,9}$/.test(value)) return { kind: "desktop", pid: Number(value) };
+    if (path.isAbsolute(value)) return { kind: "desktop", command: value };
+  }
+  throw invalid(
+    "use android:PACKAGE[@SERIAL], ios:BUNDLE_ID[@UDID], an http(s) URL, desktop:PID or desktop:/absolute/launcher",
+  );
+}
+
+async function androidDevices(run: CommandRunner): Promise<AvailableTargets["android"]> {
+  const output = (await run("adb", ["devices"])).toString("utf8");
+  return output
+    .split("\n")
+    .slice(1)
+    .flatMap((line) => {
+      const [serial, state] = line.trim().split(/\s+/);
+      return serial && state === "device"
+        ? [{ serial, emulator: serial.startsWith("emulator-") }]
+        : [];
+    });
+}
+
+async function simulators(
+  run: CommandRunner,
+): Promise<readonly { udid: string; name: string; booted: boolean }[]> {
+  const output = await run("xcrun", ["simctl", "list", "devices", "--json"]);
+  const listing: unknown = JSON.parse(output.toString("utf8"));
+  const groups = isRecord(listing) && isRecord(listing.devices) ? listing.devices : {};
+  return Object.values(groups)
+    .flatMap((group) => (Array.isArray(group) ? group.filter(isRecord) : []))
+    .map((entry) => ({
+      udid: String(entry.udid),
+      name: String(entry.name),
+      booted: entry.state === "Booted",
+    }));
+}
+
+/** Fills in the device. A physical device is used only when the caller names it. */
+export async function resolveTarget(
+  target: UiTargetSpec,
+  run: CommandRunner = runCommand,
+): Promise<UiTargetSpec> {
+  if (target.kind === "android" && target.device === undefined) {
+    const devices = await androidDevices(run);
+    const emulators = devices.filter((device) => device.emulator);
+    if (emulators.length === 1 && emulators[0] !== undefined) {
+      return { ...target, device: emulators[0].serial };
+    }
+    throw new UiDriverError(
+      "UI_CRITIQUE_TARGET_UNAVAILABLE",
+      devices.length === 0
+        ? "No Android device is connected. Start an emulator or connect a device."
+        : `Name the device, for example android:${target.app}@${devices[0]?.serial}. Connected: ${devices.map((device) => device.serial).join(", ")}`,
+    );
+  }
+  if (target.kind === "ios") {
+    const known = await simulators(run);
+    if (target.device === undefined) {
+      const booted = known.filter((device) => device.booted);
+      if (booted.length === 1 && booted[0] !== undefined) {
+        return { ...target, device: booted[0].udid };
+      }
+      throw new UiDriverError(
+        "UI_CRITIQUE_TARGET_UNAVAILABLE",
+        booted.length === 0
+          ? "No iOS simulator is booted."
+          : `Name the simulator. Booted: ${booted.map(({ udid, name }) => `${name} ${udid}`).join(", ")}`,
+      );
+    }
+    const match = known.find((device) => device.udid === target.device);
+    if (match === undefined) return { ...target, physical: true };
+    if (!match.booted) {
+      throw new UiDriverError(
+        "UI_CRITIQUE_TARGET_UNAVAILABLE",
+        `iOS simulator ${match.name} is not booted`,
+      );
+    }
+  }
+  return target;
+}
+
+function desktopPlatform(requested: string | undefined): DesktopPlatform {
+  if (requested !== undefined) {
+    const match = DESKTOP_PLATFORMS.find((platform) => platform === requested);
+    if (match === undefined) {
+      throw invalid(`the desktop platform must be one of ${DESKTOP_PLATFORMS.join(", ")}`);
+    }
+    return match;
+  }
+  if (process.platform === "darwin") return "macos";
+  if (process.platform === "win32") return "windows";
+  return /kde/i.test(process.env.XDG_CURRENT_DESKTOP ?? "") ? "kde" : "gnome";
+}
+
+export interface DriverSourceOptions {
+  readonly platform?: string;
+  readonly allowRealInput?: boolean;
+}
+
+export async function driverSource(
+  spec: UiTargetSpec,
+  options: DriverSourceOptions = {},
+): Promise<UiDriverSource & { readonly platform: UiPlatform }> {
+  if (options.platform !== undefined && spec.kind !== "desktop") {
+    throw invalid("--platform applies to desktop targets only");
+  }
+  const target = await resolveTarget(spec);
+  switch (target.kind) {
+    case "web":
+      return {
+        platform: "web",
+        concurrent: true,
+        open: async () => await createWebDriver({ url: target.url }),
+      };
+    case "android":
+      return {
+        platform: "android",
+        concurrent: false,
+        open: async () =>
+          await createAndroidDriver({ serial: target.device ?? "", packageName: target.app }),
+      };
+    case "ios":
+      return {
+        platform: "ios",
+        concurrent: false,
+        open: async () =>
+          await createIosDriver({
+            udid: target.device ?? "",
+            bundleId: target.app,
+            physical: target.physical ?? false,
+          }),
+      };
+    case "desktop": {
+      const platform = desktopPlatform(options.platform);
+      return {
+        platform,
+        concurrent: false,
+        open: async () =>
+          await createSpectreDriver({
+            platform,
+            allowRealInput: options.allowRealInput ?? false,
+            ...(target.command === undefined ? {} : { command: [target.command] as const }),
+            ...(target.pid === undefined ? {} : { pid: target.pid }),
+          }),
+      };
+    }
+  }
+}
+
+export async function availableTargets(run: CommandRunner = runCommand): Promise<AvailableTargets> {
+  const [android, androidCli, ios, spectre, ffmpeg] = await Promise.all([
+    androidDevices(run).catch(() => []),
+    androidCliAvailable(run),
+    run("axe", ["--version"])
+      .then(async () => (await simulators(run)).filter((device) => device.booted))
+      .catch(() => []),
+    run("spectre", ["--version"]).then(
+      () => true,
+      () => false,
+    ),
+    ffmpegAvailable(run),
+  ]);
+  return {
+    android,
+    androidCli,
+    ios: ios.map(({ udid, name }) => ({ udid, name })),
+    web: { chrome: findChrome() !== undefined },
+    desktop: { spectre },
+    ffmpeg,
+  };
+}

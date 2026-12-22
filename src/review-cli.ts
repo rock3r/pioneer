@@ -18,6 +18,7 @@ import { openReviewWorkLog } from "./review/work-log.js";
 import { parseReviewCliArgs } from "./review-cli-args.js";
 import { REVIEW_USAGE } from "./review-cli-usage.js";
 import { isThinkingLevel } from "./thinking-level.js";
+import { runUiCritiqueCli } from "./ui-critique/command.js";
 import { checkForUpdate, type UpdateCheckResult } from "./update-check.js";
 import { runUpdateCommand } from "./update-command.js";
 
@@ -77,6 +78,7 @@ async function main(): Promise<void> {
       cliArgs[0] !== "deep-review" &&
       cliArgs[0] !== "check-comments" &&
       cliArgs[0] !== "github" &&
+      cliArgs[0] !== "ui-critique" &&
       (cliArgs.includes("--help") || cliArgs.includes("-h"))
     ) {
       process.stdout.write(`${REVIEW_USAGE}\n`);
@@ -93,6 +95,10 @@ async function main(): Promise<void> {
     }
     if (subcommand === "deep-review") {
       await runDeepReviewCli(rawArgs, "pioneer deep-review");
+      return;
+    }
+    if (subcommand === "ui-critique") {
+      process.exitCode = await runUiCritiqueCli(rawArgs);
       return;
     }
     if (subcommand === "github") {

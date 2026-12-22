@@ -1,0 +1,81 @@
+# UI critique
+
+`pioneer ui-critique` runs a design panel against a running app. This document covers the design, the contracts and the limits. The [CLI reference](CLI-REFERENCE.md#pioneer-ui-critique) lists the options.
+
+## Flow
+
+```mermaid
+flowchart LR
+    T["Running app"] <--> D["Driver in the controller"]
+    D <--> S["Critique session"]
+    S <--> G["Tool gateway on loopback"]
+    G <--> A["Sandboxed Pi actor"]
+    S --> E["Evidence files"]
+    S --> R["Validated review or decision"]
+```
+
+1. Each reviewer seat gets a fresh launch of the app, a persona and the device tools. It works alone.
+2. A seat submits findings through a tool. The controller checks the shape, the cited captures and the guideline IDs. A refused submission returns the reason, so the model can repair it.
+3. The director gets all findings and its own launch of the app. It must place every finding in an issue or reject it with a reason. A must-fix needs the director's own confirmation, and the number of must-fix issues is limited.
+4. The controller writes `result.json`, `report.md`, `work-log.jsonl` and `evidence/`.
+
+The format follows [clanker-uxr-panel](https://github.com/rock3r/clanker-uxr-panel-plugin): blind first reviews, evidence checks, root causes before leaf symptoms and a hard must-fix limit. It leaves out the cross-critique and the debate rounds. The director's live check replaces them.
+
+## Modules
+
+| Module | Responsibility |
+| --- | --- |
+| `driver.ts` | The interface every target implements, in logical units |
+| `web-driver.ts`, `android-driver.ts`, `ios-driver.ts`, `spectre-driver.ts` | One target each: Chrome DevTools Protocol over pipes, `adb`, `simctl` with AXe, and the Spectre CLI |
+| `target.ts` | Parses targets, selects devices and builds drivers |
+| `png.ts`, `motion.ts` | Decode, scale and crop captures; measure transitions |
+| `session.ts` | Executes tool calls for one seat, keeps evidence and enforces budgets |
+| `tools.ts`, `device-extension.ts` | Tool definitions, and the Pi extension that forwards calls to the gateway |
+| `gateway.ts` | Authenticated loopback endpoint for one seat |
+| `contract.ts` | Parsers and schemas for reviews, decisions and earlier results |
+| `personas.ts`, `guidelines.ts`, `prompts.ts` | Seats, platform and craft rules, and prompts |
+| `runner.ts`, `report.ts`, `actor.ts`, `command.ts` | Orchestration, Markdown report, sandboxed actor and CLI |
+
+To support another kind of target, implement `UiDriver` and add it to `target.ts`. The session, panel and contracts stay the same.
+
+## Targets
+
+| | Web | Android | iOS | Desktop |
+| --- | --- | --- | --- | --- |
+| Elements | Accessibility tree, computed type and contrast | `android layout`, or `uiautomator` | AXe | Compose semantics through Spectre |
+| Appearance | Yes | Yes | Simulator | Through the app |
+| Text size | Browser zoom | Font scale | Simulator | Through the app |
+| Window size | 390, 820 and 1440 px wide | Emulator | Through another simulator | No |
+| Reduced motion | Yes | Yes | No | No |
+| Motion recording | Yes | Yes | Simulator | Yes |
+| Seats at once | 3 | 1 | 1 | 1 |
+
+Android and iOS drivers record each setting before they change it and restore it when the seat ends. They relaunch the app between seats and keep its data, so one seat can see what another created. A killed controller cannot restore settings.
+
+When Google's [`android` CLI](https://developer.android.com/tools/agents/android-cli) is on `PATH`, Pioneer reads the screen with `android layout`. It names the owner of every window, works while the screen animates and separates the keyboard from the app. It also types text outside ASCII, which replaces the field's content. The CLI installs a small helper app, `com.android.cli.interact.instrumentation`, on the device and leaves it there. Only one UI automation client can run at a time, so Pioneer stops the helper before it falls back to `uiautomator` and when a seat ends. Screenshots, taps by coordinate, settings and recording use `adb`, because CLI screenshots are slower, and its `input` command targets elements by selector and cannot tap a coordinate or change settings.
+
+Desktop support covers Compose Desktop and Swing-hosted Compose. Spectre sends synthetic events inside the app, so the pointer and keyboard stay with the user. Pioneer refuses an app that takes real input unless the caller passes `--allow-real-input`. The app's windows still open on the current desktop. Spectre plans [off-screen desktops](https://github.com/rock3r/spectre/issues/736) and [apps outside Compose](https://github.com/rock3r/spectre/issues/681). Both belong in `spectre-driver.ts` when they ship.
+
+Measured motion includes any loading that the action starts. Recordings show duration and staging. They cannot show dropped frames or touch latency.
+
+## Result contract
+
+`result.json` uses `schemaVersion: "pioneer-ui-critique-result/v1"`.
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `complete`, `partial` when a seat is missing, or `incomplete` when there is no decision |
+| `verdict` | `ship`, `refine`, `rework`, or `null` |
+| `issues[]` | `id`, `priority`, `severity`, `confidence`, `rootCause`, `change`, `acceptance`, `evidence`, `raisedBy`, optional `guideline` |
+| `recheck[]` | Outcome for each issue of the `--previous` result: `fixed`, `partly-fixed`, `remaining` or `untested` |
+| `candidates[]`, `rejected[]` | Every finding, and why the director dropped some |
+| `keep[]`, `signatureMoves[]`, `scores` | What to protect, optional ideas, and scores from 1 to 5 |
+| `evidence[]` | Capture IDs and paths relative to the result |
+
+An agent that builds UI needs `issues` and `recheck`. Issue IDs contain the run ID, so they stay unique across rounds. Scores vary between models and runs. Do not use them as a gate.
+
+## Guidelines
+
+`guidelines.ts` holds short rules in Pioneer's words, each with a stable ID and a link to its source. Platform packs cover Material 3 Expressive, the Human Interface Guidelines, Fluent, GNOME and KDE. The craft pack draws on WCAG 2.2, [Impeccable](https://impeccable.style) and [Emil Kowalski's animation standards](https://github.com/emilkowalski/skills). Four `slop.*` rules cover text that explains the interface, work pushed onto the user, generic design and overfitting.
+
+Keep a rule only if it changes a reviewer's judgment and its source supports it. Check numbers against the source before you change them.

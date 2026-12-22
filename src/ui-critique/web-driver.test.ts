@@ -1,0 +1,101 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { UiDriver } from "./driver.js";
+import { decodePng } from "./png.js";
+import { contrastRatio, createWebDriver, findChrome, parseColor } from "./web-driver.js";
+
+describe("contrast", () => {
+  it("matches WCAG reference values", () => {
+    expect(contrastRatio([0, 0, 0, 1], [255, 255, 255, 1])).toBeCloseTo(21);
+    expect(contrastRatio([119, 119, 119, 1], [255, 255, 255, 1])).toBeCloseTo(4.48, 1);
+    expect(parseColor("rgba(1, 2, 3, 0.5)")).toEqual([1, 2, 3, 0.5]);
+    expect(parseColor("color(display-p3 1 0 0)")).toBeUndefined();
+  });
+});
+
+const chrome = findChrome();
+const PAGE = `<!doctype html><meta name=viewport content="width=device-width"><title>Fixture</title>
+<style>body{font:16px/24px sans-serif;background:#fff;color:#000;margin:16px;height:3000px}
+small{color:#aaa}#box{width:80px;height:80px;background:red;transition:transform 200ms}
+#box.on{transform:translateX(150px)}@media(prefers-color-scheme:dark){body{background:#111;color:#eee}}</style>
+<h1>Hello</h1><small>Faint text</small>
+<button onclick="document.querySelector('h1').textContent='Pressed'">Press me</button>
+<button id=m onclick="document.querySelector('#box').classList.toggle('on')">Move</button><div id=box></div>
+<input aria-label="Name"><input type=password aria-label=Secret value=hunter2><a href="https://example.com/">Leave</a>
+<p style="margin-top:1500px">Far below</p>`;
+
+describe.skipIf(chrome === undefined)("web driver", () => {
+  let server: Server;
+  let driver: UiDriver;
+  const element = async (name: string) => {
+    // Wheel scrolling is animated, so wait for the target to reach the viewport.
+    const found = await vi.waitFor(async () => {
+      const match = (await driver.capture()).elements.find((entry) => entry.name === name);
+      if (match === undefined) throw new Error(`missing ${name}`);
+      return match;
+    }, 5000);
+    const { bounds } = found;
+    return {
+      element: found,
+      point: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 },
+    };
+  };
+
+  beforeAll(async () => {
+    server = createServer((_request, response) => {
+      response.setHeader("content-type", "text/html");
+      response.end(PAGE);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    driver = await createWebDriver({ url: `http://127.0.0.1:${port}/` });
+    await driver.launch();
+  }, 30_000);
+  afterAll(async () => {
+    await driver?.close();
+    server?.close();
+  });
+
+  it("captures pixels, names and measured style without password values", async () => {
+    const capture = await driver.capture();
+    expect(decodePng(capture.png).width).toBe(capture.size.width * 2);
+    const faint = capture.elements.find((entry) => entry.name === "Faint text");
+    expect(faint?.style).toMatch(/contrast 2\.3:1/);
+    expect(JSON.stringify(capture.elements)).not.toContain("hunter2");
+    expect(capture.elements.some((entry) => entry.name === "Far below")).toBe(false);
+  }, 20_000);
+
+  it("taps, types and scrolls", async () => {
+    await driver.tap(await element("Press me"));
+    await element("Pressed");
+    await driver.tap(await element("Name"));
+    await driver.type("Zoë");
+    expect((await element("Name")).element.value).toBe("Zoë");
+    await driver.scroll({ point: { x: 200, y: 400 } }, { x: 0, y: 1500 });
+    await element("Far below");
+    await driver.scroll({ point: { x: 200, y: 400 } }, { x: 0, y: -1500 });
+  }, 20_000);
+
+  it("records motion", async () => {
+    const target = await element("Move");
+    const frames = await driver.record(async () => await driver.tap(target));
+    expect(frames.length).toBeGreaterThan(3);
+  }, 20_000);
+
+  it("applies viewport, zoom and dark mode", async () => {
+    await driver.configure({ viewport: "compact", textScale: 2, appearance: "dark" });
+    const capture = await driver.capture();
+    expect(capture.size.width).toBe(195);
+    const pixel = decodePng(capture.png).data.subarray(0, 3);
+    expect([...pixel]).toEqual([17, 17, 17]);
+    await driver.configure({ viewport: "default", textScale: 1, appearance: "light" });
+  }, 20_000);
+
+  it("stays on the target origin", async () => {
+    await driver.tap(await element("Leave"));
+    const capture = await driver.capture();
+    expect(capture.notes.join(" ")).toContain("https://example.com");
+    expect(capture.elements.some((entry) => entry.name === "Leave")).toBe(true);
+  }, 20_000);
+});

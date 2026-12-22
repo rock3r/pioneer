@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { validateControllerScratchBase } from "../controller-scratch.js";
 import { resolveLinuxBwrapPath } from "../eval-run/linux-install.js";
@@ -31,8 +31,13 @@ import {
   reviewProcessEnvironment,
   runReviewRpc,
 } from "../review/runner.js";
+import type { ReviewWorkLog } from "../review/work-log.js";
 import { buildLinuxSandboxArgv, buildMacosSandboxArgv } from "../sandbox/launcher.js";
-import { type LinuxProxyBridge, startLinuxProxyBridge } from "../sandbox/linux-proxy-bridge.js";
+import {
+  type LinuxProxyBridge,
+  startLinuxLoopbackBridge,
+  startLinuxProxyBridge,
+} from "../sandbox/linux-proxy-bridge.js";
 import { assertNativeSandboxReady } from "../sandbox/platform-readiness.js";
 import { resolveSelectedCapabilityExtensions } from "./capability-profile.js";
 import type { CouncilMemberV1, DeepReviewConfigV1 } from "./config.js";
@@ -77,6 +82,39 @@ async function stageActorStoreFile(
   return destination;
 }
 
+interface ActorHome {
+  readonly piHomeDir: string;
+  readonly homeDir: string;
+  readonly tmpDir: string;
+}
+
+export interface SandboxedToolActorRequest {
+  readonly member: Pick<CouncilMemberV1, "id" | "model" | "thinking">;
+  readonly prompt: string;
+  readonly sourceDir: string;
+  readonly actorScratchDir: string;
+  readonly timeoutMs: number;
+  /** The bundled extension that supplies the actor's only tools. */
+  readonly extension: { readonly path: string; readonly readPaths: readonly string[] };
+  readonly tools: readonly string[];
+  readonly environment: (
+    base: Readonly<Record<string, string>>,
+    home: ActorHome,
+  ) => Readonly<Record<string, string>>;
+  readonly capabilityExtensions?: readonly string[];
+  /** One exact controller loopback port the actor may reach directly. */
+  readonly loopbackPort?: number;
+  readonly maxRpcOutputBytes?: number;
+  readonly workLog?: ReviewWorkLog;
+  readonly signal?: AbortSignal;
+}
+
+export interface SandboxedToolActorOptions {
+  readonly piHomeSource?: string;
+  readonly onExtensionSnapshot?: CreateDeepReviewActorExecutorOptions["onExtensionSnapshot"];
+  readonly onActorWarning?: CreateDeepReviewActorExecutorOptions["onActorWarning"];
+}
+
 async function launchStructuredActor(
   request: {
     readonly member: CouncilMemberV1;
@@ -95,21 +133,61 @@ async function launchStructuredActor(
   if (process.platform === "win32") {
     throw new Error("[DEEP_REVIEW_WORKER_FAILED] deep review is unsupported on Windows");
   }
+  const { sourceDir } = await validateReviewPaths({ sourceDir: request.sourceDir });
+  const piHomeSource = await realpath(options.piHomeSource ?? defaultPiAgentDir());
+  const capabilityExtensions = await resolveSelectedCapabilityExtensions(options.config, [
+    sourceDir,
+    piHomeSource,
+  ]);
+  const packetPath = await stageActorStoreFile(
+    request.packetPath,
+    request.actorScratchDir,
+    "packet.json",
+  );
+  const candidateStorePath =
+    request.candidateStorePath === undefined
+      ? undefined
+      : await stageActorStoreFile(
+          request.candidateStorePath,
+          request.actorScratchDir,
+          "candidates.json",
+        );
+  return await launchSandboxedToolActor(
+    {
+      member: request.member,
+      prompt: request.prompt,
+      sourceDir,
+      actorScratchDir: request.actorScratchDir,
+      timeoutMs: request.timeoutMs,
+      extension: {
+        path: bundledDeepReviewInspectionExtensionPath(options.packageRoot),
+        readPaths: bundledDeepReviewInspectionRuntimeReadPaths(options.packageRoot),
+      },
+      tools: deepReviewActorTools(request.includePresidentTools),
+      environment: (base, home) =>
+        deepReviewActorEnvironment(base, {
+          ...home,
+          packetPath,
+          sourceDir,
+          ...(candidateStorePath === undefined ? {} : { candidateStorePath }),
+        }),
+      capabilityExtensions,
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+    },
+    options,
+  );
+}
 
+/** Runs one Pi actor in the native sandbox with only the tools of a bundled extension. */
+export async function launchSandboxedToolActor(
+  request: SandboxedToolActorRequest,
+  options: SandboxedToolActorOptions = {},
+): Promise<string> {
   const validatedPaths = await validateReviewPaths({ sourceDir: request.sourceDir });
-  const piHomeSource = await (await import("node:fs/promises")).realpath(
-    options.piHomeSource ?? defaultPiAgentDir(),
-  );
-  const forbiddenPaths = [validatedPaths.sourceDir, piHomeSource];
-  const capabilityExtensions = await resolveSelectedCapabilityExtensions(
-    options.config,
-    forbiddenPaths,
-  );
-  const inspectionExtension = bundledDeepReviewInspectionExtensionPath(options.packageRoot);
-  const extensionPaths = [
-    ...capabilityExtensions,
-    ...bundledDeepReviewInspectionRuntimeReadPaths(options.packageRoot),
-  ];
+  const piHomeSource = await realpath(options.piHomeSource ?? defaultPiAgentDir());
+  const capabilityExtensions = request.capabilityExtensions ?? [];
+  const inspectionExtension = request.extension.path;
+  const extensionPaths = [...capabilityExtensions, ...request.extension.readPaths];
 
   const piEnvironment = { ...process.env, PI_CODING_AGENT_DIR: piHomeSource };
   const command = await resolvePiCommand("pi", piEnvironment);
@@ -158,22 +236,13 @@ async function launchStructuredActor(
     ];
 
     const scratchDir = request.actorScratchDir;
-    const actorPacketPath = await stageActorStoreFile(
-      request.packetPath,
-      scratchDir,
-      "packet.json",
-    );
-    const actorCandidateStorePath =
-      request.candidateStorePath === undefined
-        ? undefined
-        : await stageActorStoreFile(request.candidateStorePath, scratchDir, "candidates.json");
     const piHome = runtime.home;
     const sessionDir = await mkdtemp(path.join(scratchDir, "session-"));
 
     const baseCommand = buildStructuredActorPiCommand("pi", {
       model: request.member.model,
       ...(request.member.thinking === undefined ? {} : { thinking: request.member.thinking }),
-      tools: deepReviewActorTools(request.includePresidentTools),
+      tools: request.tools,
       extensionPath: inspectionExtension,
       piHomeDir: piHome.agentDir,
       sessionDir,
@@ -188,7 +257,7 @@ async function launchStructuredActor(
           extensions: extensionPathsWithCapabilities(runtime.extensions, capabilityExtensions),
           noSession: false,
           sessionDir,
-          tools: deepReviewActorTools(request.includePresidentTools),
+          tools: request.tools,
           ...(readiness.version === undefined ? {} : { piVersion: readiness.version }),
         }),
         [
@@ -200,18 +269,9 @@ async function launchStructuredActor(
       readiness.version,
     );
 
-    const actorEnvironment = deepReviewActorEnvironment(
+    const actorEnvironment = request.environment(
       { ...optimized.environment, ...piHome.environment },
-      {
-        piHomeDir: piHome.agentDir,
-        homeDir: piHome.homeDir,
-        tmpDir: piHome.tmpDir,
-        packetPath: actorPacketPath,
-        sourceDir: validatedPaths.sourceDir,
-        ...(actorCandidateStorePath === undefined
-          ? {}
-          : { candidateStorePath: actorCandidateStorePath }),
-      },
+      { piHomeDir: piHome.agentDir, homeDir: piHome.homeDir, tmpDir: piHome.tmpDir },
     );
 
     const environment = {
@@ -226,6 +286,7 @@ async function launchStructuredActor(
 
     let proxy: Awaited<ReturnType<typeof startEgressProxy>> | undefined;
     let bridge: LinuxProxyBridge | undefined;
+    let loopbackBridge: LinuxProxyBridge | undefined;
     let bridgeRoot: string | undefined;
 
     try {
@@ -241,9 +302,15 @@ async function launchStructuredActor(
         const scratchBase = "/tmp";
         bridgeRoot = await mkdtemp(path.join(scratchBase, "pdr-bridge-"));
         bridge = await startLinuxProxyBridge(proxy.url, path.join(bridgeRoot, "proxy.sock"));
+        if (request.loopbackPort !== undefined) {
+          loopbackBridge = await startLinuxLoopbackBridge(
+            request.loopbackPort,
+            path.join(bridgeRoot, "tools.sock"),
+          );
+        }
       }
 
-      const sandboxConfig = buildReviewSandboxConfig({
+      const reviewConfig = buildReviewSandboxConfig({
         platform: process.platform as "darwin" | "linux",
         ...validatedPaths,
         scratchDir,
@@ -252,6 +319,10 @@ async function launchStructuredActor(
         parentProxyUrl: proxy.url,
         sessionDir,
       });
+      const sandboxConfig =
+        request.loopbackPort === undefined
+          ? reviewConfig
+          : { ...reviewConfig, loopbackPorts: [request.loopbackPort] };
       const launch =
         process.platform === "darwin"
           ? buildMacosSandboxArgv(
@@ -271,6 +342,10 @@ async function launchStructuredActor(
               optimized.command,
               bwrapPath ?? "",
               bridge?.socketPath,
+              undefined,
+              request.loopbackPort === undefined || loopbackBridge === undefined
+                ? []
+                : [{ port: request.loopbackPort, socketPath: loopbackBridge.socketPath }],
             );
 
       return await withPiStagedIntegrity(
@@ -289,10 +364,15 @@ async function launchStructuredActor(
             {
               onActorWarning: (warning) => options.onActorWarning?.(request.member.id, warning),
               extensionPackages,
+              ...(request.maxRpcOutputBytes === undefined
+                ? {}
+                : { maxRpcOutputBytes: request.maxRpcOutputBytes }),
+              ...(request.workLog === undefined ? {} : { workLog: request.workLog }),
             },
           ),
       );
     } finally {
+      await loopbackBridge?.close();
       await bridge?.close();
       if (bridgeRoot !== undefined) {
         await rm(bridgeRoot, { recursive: true, force: true });

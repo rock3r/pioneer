@@ -1,0 +1,289 @@
+import { randomBytes } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { runWithBoundedConcurrency } from "../deep-review/council.js";
+import { openDeepReviewWorkLog } from "../deep-review/work-log.js";
+import {
+  AREAS,
+  type Direction,
+  type PersonaReview,
+  type PreviousIssue,
+  parseDirection,
+  parseReview,
+  RESULT_SCHEMA_VERSION,
+  type Scores,
+} from "./contract.js";
+import type { UiDriver, UiDriverSource } from "./driver.js";
+import { guidelineIds, platformGuide } from "./guidelines.js";
+import { PERSONAS, type Persona } from "./personas.js";
+import {
+  buildDirectorPrompt,
+  buildReviewerPrompt,
+  type Candidate,
+  type PromptContext,
+} from "./prompts.js";
+import { renderReport, type SeatOutcome, type UiCritiqueResult } from "./report.js";
+import { CritiqueSession, type Evidence, type Material, type ToolResult } from "./session.js";
+import type { CritiqueRole } from "./tools.js";
+
+export interface CritiqueSeat {
+  readonly id: string;
+  readonly role: CritiqueRole;
+  readonly model: string;
+}
+
+/** Runs one model with the critique tools until it ends its turn. */
+export type CritiqueActor = (request: {
+  readonly seat: CritiqueSeat;
+  readonly prompt: string;
+  readonly timeoutMs: number;
+  readonly call: (tool: string, args: Record<string, unknown>) => Promise<ToolResult>;
+  readonly record: (type: string, details: Readonly<Record<string, unknown>>) => void;
+  readonly signal?: AbortSignal;
+}) => Promise<void>;
+
+export interface UiCritiqueRequest {
+  readonly source: UiDriverSource;
+  readonly actor: CritiqueActor;
+  /** Created by this run. It must not exist. */
+  readonly outputDir: string;
+  /** Assigned to the seats in turn. */
+  readonly models: readonly string[];
+  readonly directorModel: string;
+  readonly panel: readonly string[];
+  readonly brief?: string;
+  readonly tasks: readonly string[];
+  /** Actions and areas the reviewers must leave alone. */
+  readonly avoid: readonly string[];
+  readonly materials: ReadonlyMap<string, Material>;
+  readonly previous?: readonly PreviousIssue[];
+  readonly maximumMustFix?: number;
+  readonly timeoutMs?: number;
+  readonly settleMs?: number;
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (message: string) => void;
+}
+
+const DEFAULT_TIMEOUT_MS = 15 * 60_000;
+const DEFAULT_MUST_FIX = 7;
+const PARALLEL_SEATS = 3;
+const NO_SCORES = Object.fromEntries(AREAS.map((area) => [area, null])) as unknown as Scores;
+
+function cancelled(): Error {
+  return new Error("[UI_CRITIQUE_CANCELLED] The critique was stopped");
+}
+
+function errorText(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, 600);
+}
+
+export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCritiqueResult> {
+  const personas = request.panel.map((id) => {
+    const persona = PERSONAS.find((entry) => entry.id === id);
+    if (persona === undefined) throw new Error(`[UI_CRITIQUE_PANEL_INVALID] Unknown seat ${id}`);
+    return persona;
+  });
+  if (personas.length === 0 || new Set(personas).size !== personas.length) {
+    throw new Error("[UI_CRITIQUE_PANEL_INVALID] Choose each panel seat once");
+  }
+  if (request.models.length === 0) throw new Error("[UI_CRITIQUE_MODEL_MISSING] Name a model");
+
+  const runId = randomBytes(3).toString("hex");
+  const evidenceDir = path.join(request.outputDir, "evidence");
+  await mkdir(request.outputDir, { mode: 0o700 });
+  await mkdir(evidenceDir, { mode: 0o700 });
+  const workLog = await openDeepReviewWorkLog(path.join(request.outputDir, "work-log.jsonl"));
+  const evidence = new Map<string, Evidence>();
+  const warnings: string[] = [];
+  const previous = request.previous ?? [];
+  const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  let description = "";
+  let platform: UiDriver["platform"] = "web";
+
+  const runSeat = async <T>(
+    seat: CritiqueSeat,
+    buildPrompt: (context: PromptContext) => string,
+    parse: (
+      value: Record<string, unknown>,
+      known: ReadonlySet<string>,
+      guidelines: ReadonlySet<string>,
+    ) => T,
+  ): Promise<{ readonly value?: T; readonly captures: number; readonly error?: string }> => {
+    if (request.signal?.aborted) throw cancelled();
+    request.onProgress?.(`${seat.id} started with ${seat.model}`);
+    workLog.record("seat_started", { seat: seat.id, model: seat.model });
+    let accepted: { readonly value: T } | undefined;
+    let session: CritiqueSession | undefined;
+    let error: string | undefined;
+    let driver: UiDriver | undefined;
+    try {
+      driver = await request.source.open();
+      platform = driver.platform;
+      description = driver.description;
+      await driver.launch();
+      const guidelines = guidelineIds(driver.platform);
+      const current = new CritiqueSession({
+        driver,
+        id: seat.id,
+        evidenceDir,
+        materials: request.materials,
+        targetSize: platformGuide(driver.platform).targetSize,
+        minimumCaptures: 3,
+        exploreMs: timeoutMs * 0.7,
+        ...(request.settleMs === undefined ? {} : { settleMs: request.settleMs }),
+        ...(seat.role === "director" ? { sharedEvidence: new Map(evidence) } : {}),
+        submit: (value, known) => {
+          accepted = { value: parse(value, known, guidelines) };
+        },
+        onStep: (step) => workLog.record("tool_call", { seat: seat.id, ...step }),
+      });
+      session = current;
+      await request.actor({
+        seat,
+        prompt: buildPrompt({
+          driver,
+          ...(request.brief === undefined ? {} : { brief: request.brief }),
+          tasks: request.tasks,
+          avoid: request.avoid,
+          materials: [...request.materials.keys()],
+        }),
+        timeoutMs,
+        call: async (tool, args) => await current.call(tool, args),
+        record: (type, details) => workLog.record(type, { seat: seat.id, ...details }),
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
+      });
+      if (accepted === undefined) error = "The model ended its turn without submitting";
+    } catch (failure) {
+      error = errorText(failure);
+      // The submission was already validated, so a late stop does not invalidate it.
+      if (accepted !== undefined && /REVIEW_(TIMEOUT|REPORT_MISSING)/.test(error)) {
+        warnings.push(`${seat.id} submitted, then ended abnormally: ${error}`);
+        error = undefined;
+      }
+    } finally {
+      await driver?.close().catch((failure: unknown) => warnings.push(errorText(failure)));
+    }
+    for (const [id, entry] of session?.evidence ?? []) evidence.set(id, entry);
+    if (request.signal?.aborted) throw cancelled();
+    workLog.record("seat_finished", {
+      seat: seat.id,
+      ok: error === undefined,
+      captures: session?.evidence.size ?? 0,
+      ...(error === undefined ? {} : { error }),
+    });
+    request.onProgress?.(
+      error === undefined ? `${seat.id} finished` : `${seat.id} failed: ${error}`,
+    );
+    return {
+      captures: session?.evidence.size ?? 0,
+      ...(error === undefined && accepted !== undefined ? { value: accepted.value } : {}),
+      ...(error === undefined ? {} : { error }),
+    };
+  };
+
+  try {
+    const settled = await runWithBoundedConcurrency(
+      personas.map((persona, index) => async () => {
+        const model = request.models[index % request.models.length] ?? "";
+        const outcome = await runSeat(
+          { id: persona.id, role: "reviewer", model },
+          (context) => buildReviewerPrompt(persona, context),
+          parseReview,
+        );
+        return { persona, model, outcome };
+      }),
+      { maximumParallel: request.source.concurrent ? PARALLEL_SEATS : 1 },
+    );
+    const reviews: { persona: Persona; review: PersonaReview }[] = [];
+    const seats: SeatOutcome[] = settled.map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      const { persona, model, outcome } = result.value;
+      const base = { id: persona.id, name: persona.name, model, captures: outcome.captures };
+      if (outcome.value === undefined) {
+        return { ...base, status: "failed", error: outcome.error ?? "failed" };
+      }
+      reviews.push({ persona, review: outcome.value });
+      const { findings: _findings, ...review } = outcome.value;
+      return { ...base, status: "complete", review };
+    });
+    const candidates: Candidate[] = reviews.flatMap(({ persona, review }) =>
+      review.findings.map((finding, index) => ({ id: `${persona.id}-f${index + 1}`, ...finding })),
+    );
+
+    let direction: Direction | undefined;
+    const maximumMustFix = request.maximumMustFix ?? DEFAULT_MUST_FIX;
+    const director = { id: "director", name: "Design director", model: request.directorModel };
+    // A decision that rests on a minority of the panel would look more settled than it is.
+    if (reviews.length * 2 >= personas.length && reviews.length > 0) {
+      const outcome = await runSeat(
+        { id: director.id, role: "director", model: director.model },
+        (context) => buildDirectorPrompt(context, reviews, candidates, previous, maximumMustFix),
+        (value, evidenceIds, guidelines) =>
+          parseDirection(value, {
+            candidateIds: new Set(candidates.map(({ id }) => id)),
+            evidenceIds,
+            guidelineIds: guidelines,
+            previousIssueIds: new Set(previous.map(({ id }) => id)),
+            maximumMustFix,
+          }),
+      );
+      direction = outcome.value;
+      seats.push({
+        ...director,
+        captures: outcome.captures,
+        ...(outcome.error === undefined
+          ? { status: "complete" }
+          : { status: "failed", error: outcome.error }),
+      });
+    } else {
+      seats.push({
+        ...director,
+        captures: 0,
+        status: "failed",
+        error: "Too few reviewers finished to support a decision",
+      });
+    }
+
+    const result: UiCritiqueResult = {
+      schemaVersion: RESULT_SCHEMA_VERSION,
+      runId,
+      createdAt: new Date().toISOString(),
+      status:
+        direction === undefined
+          ? "incomplete"
+          : seats.every((seat) => seat.status === "complete")
+            ? "complete"
+            : "partial",
+      platform,
+      target: description,
+      verdict: direction?.verdict ?? null,
+      thesis: direction?.thesis ?? "",
+      scores: direction?.scores ?? NO_SCORES,
+      issues: (direction?.issues ?? []).map((issue, index) => ({
+        id: `${runId}-${String(index + 1).padStart(2, "0")}`,
+        ...issue,
+        raisedBy: [...new Set(issue.candidates.map((id) => id.slice(0, id.lastIndexOf("-f"))))],
+      })),
+      rejected: direction?.rejected ?? [],
+      keep: direction?.keep ?? [],
+      signatureMoves: direction?.signatureMoves ?? [],
+      recheck: direction?.recheck ?? [],
+      candidates,
+      seats,
+      evidence: [...evidence.values()].map(({ id, kind, file, caption }) => ({
+        id,
+        kind,
+        file: `evidence/${path.basename(file)}`,
+        caption,
+      })),
+      warnings,
+    };
+    const write = async (name: string, content: string): Promise<void> =>
+      await writeFile(path.join(request.outputDir, name), content, { flag: "wx", mode: 0o600 });
+    await write("result.json", `${JSON.stringify(result, null, 2)}\n`);
+    await write("report.md", renderReport(result));
+    return result;
+  } finally {
+    await workLog.close();
+  }
+}

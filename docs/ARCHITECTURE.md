@@ -12,7 +12,8 @@ The current product surface is:
 - a CLI for comments added or edited in a diff, with direct decision APIs and an optional Pi classifier;
 - a fail-closed skill-eval preparation and execution CLI;
 - native macOS Seatbelt and Linux Bubblewrap transports;
-- one shared Agent Skill packaged for Agent Plugins v1, Codex, and Claude Code.
+- a UI critique CLI that lets sandboxed reviewers operate a running app through a controller gateway;
+- two Agent Skills packaged for Agent Plugins v1, Codex, and Claude Code.
 
 Background jobs, cancellation APIs, structured finding schemas, MCP transport, and automated eval grading remain possible extensions. Pioneer does not currently implement them.
 
@@ -41,7 +42,7 @@ flowchart LR
     O --> A
 ```
 
-The plugin contains instructions only. Agent Plugins v1, Codex, and Claude manifests all expose the same skill. The CLI handles policy, validation, Pi startup, sandboxing, and remote procedure calls (RPC). Every integration uses that implementation.
+The plugin contains instructions only. Agent Plugins v1, Codex, and Claude manifests all expose the same skills. The CLI handles policy, validation, Pi startup, sandboxing, and remote procedure calls (RPC). Every integration uses that implementation.
 
 ## Module boundaries
 
@@ -68,6 +69,7 @@ The plugin contains instructions only. Agent Plugins v1, Codex, and Claude manif
 | Network mediation | `src/eval-run/public-egress-proxy.ts`, `src/sandbox/linux-proxy-bridge.ts` | Authenticate proxy use, resolve and pin destinations, bridge Linux namespaces and allowed loopback ports |
 | Public API | `src/index.ts` | Export the supported TypeScript surface |
 | Deep review | `src/deep-review/*`, `src/github/deep-review/*` | Versioned council/president orchestration, schemas, bundled inspection extension, and GitHub adapter |
+| UI critique | `src/ui-critique/*` | Drive a running app from the controller, serve typed tools to sandboxed reviewers, validate their submissions, and write the report. See [UI critique](UI-CRITIQUE.md) |
 | Comment checks | `src/check-comments/*` | Parse unified diffs, select changed comments, and score candidates through a direct HTTPS API or a tool-free native Pi actor |
 | Pi decision models | `src/pi-decision.ts`, `src/pi-decision-worker.ts` | List Pi's decision models and call its native decision API from a sandboxed worker |
 

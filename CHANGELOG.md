@@ -4,6 +4,8 @@ All notable user-facing changes are recorded here. The project follows semantic 
 
 ## Unreleased
 
+- `pioneer ui-critique` runs a design panel against a running website, Android app, iOS app, or Compose Desktop app. Six seats operate the app independently from sandboxed Pi actors. A design director then checks their findings in the app and returns prioritized changes with acceptance checks. `--previous` tests an earlier critique's issues again. It runs on macOS and Linux and needs a model with image input. The plugin adds a `ui-critique` skill. [UI critique](docs/UI-CRITIQUE.md)
+
 ## 0.7.0 - 2026-12-22
 
 - `check-comments --provider pi` now uses Pi's native decision API when the exact model name belongs to a decision model, such as `typesafe/jev-latest`. It needs the official Pi package at `0.99.0` or newer and a credential stored in Pi. Comments are scored in batches inside the native sandbox. Chat models still work when you name one, and Pioneer never switches to one after a failure. `--pi-model-type decision|chat` requires one method, and JSON output reports the method in `piModelType`. On Pi `1.11.0` and newer, the worker lets in-flight credential writes finish before it exits.

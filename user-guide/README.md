@@ -9,8 +9,9 @@ Pioneer lets coding agents run independent code reviews and isolated skill evalu
 3. [Models and thinking](models-and-thinking.md) explains model names and thinking levels.
 4. [Sandbox and path grants](sandbox-and-paths.md) covers filesystem access, scratch, networking, controller-only authentication, and Windows limits.
 5. [Agent integrations](plugins.md) explains installation for Codex, Claude Code, and other coding agents.
-6. [Skill evals](skill-evals.md) explains how to prepare and run baseline and with-skill actors.
-7. [Troubleshooting](troubleshooting.md) covers readiness, model, sandbox, proxy, and plugin failures.
+6. [Critiquing a UI](critiquing-ui.md) explains how to get design feedback on a running app.
+7. [Skill evals](skill-evals.md) explains how to prepare and run baseline and with-skill actors.
+8. [Troubleshooting](troubleshooting.md) covers readiness, model, sandbox, proxy, and plugin failures.
 
 For implementation details and the threat model, see the [technical documentation](../docs/README.md).
 

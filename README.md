@@ -6,6 +6,8 @@ Pioneer lets coding agents run independent code reviews and isolated skill evalu
 
 `pioneer check-comments` scores changed comments against the task scope using a dedicated decision model. General-purpose LLMs typically cost more per comment and can be less accurate. On macOS and Linux, `--provider pi --model PROVIDER/MODEL` uses a decision model configured in Pi, or an LLM if you name one. Pioneer never switches to an LLM automatically. [Comment-check CLI reference](https://github.com/rock3r/pioneer/blob/main/docs/CLI-REFERENCE.md#pioneer-check-comments)
 
+`pioneer ui-critique` lets a panel of AI designers and users operate your running website or app, then returns prioritized design changes with acceptance checks. It drives headless Chrome, Android and iOS devices, and Compose Desktop apps. [Critiquing a UI](https://github.com/rock3r/pioneer/blob/main/user-guide/critiquing-ui.md)
+
 ## Platform support
 
 | Platform | Reviews | Skill eval actors |
