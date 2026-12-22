@@ -6,7 +6,12 @@ import { CliUsageError, sanitizeDiagnostic } from "../diagnostics.js";
 import { collectGitDiffs, parseGitTargets } from "../review/git-inspect.js";
 import { MAX_COMMENT_DIFF_BYTES } from "./diff.js";
 import { type DiffComment, extractDiffComments } from "./extract.js";
-import { createPiCommentScorer, isQualifiedPiCommentModel } from "./pi.js";
+import { isQualifiedPiCommentModel } from "./pi.js";
+import {
+  type CommentBatchScorer,
+  createPiCommentBatchScorer,
+  type PiModelType,
+} from "./pi-batch.js";
 import {
   COMMENT_CATEGORIES,
   type CommentCategory,
@@ -21,14 +26,16 @@ const USAGE = `Usage:
   pioneer check-comments (--source DIR --git TARGET... | --diff-file FILE|-)
     (--scope TEXT | --scope-file FILE)
     [--provider typesafe|cloudflare|gemini|custom|pi] [--model ID]
-    [--endpoint HTTPS_URL] [--api-key-env VAR] [--threshold FLOAT]
+    [--endpoint HTTPS_URL] [--api-key-env VAR] [--pi-model-type decision|chat]
+    [--threshold FLOAT]
     [--max-comments N] [--concurrency N] [--allow-partial-clone] [--json] [--fail-on-findings]
 
 Defaults: TypeSafe Jev, threshold 0.8, up to 50 comments, four concurrent requests.
 Git targets: staged, working-tree, commit:REF, range:FROM...TO, range:FROM..TO.
 Credentials: TYPESAFE_API_KEY, CLOUDFLARE_API_TOKEN with CLOUDFLARE_ACCOUNT_ID, or GEMINI_API_KEY.
 Custom System One gateways require --endpoint, --model and --api-key-env.
-Pi requires a qualified --model PROVIDER/MODEL and runs one comment at a time.`;
+Pi requires a qualified --model PROVIDER/MODEL. It uses the decision model with that exact name,
+or the chat model when Pi has no such decision model. --pi-model-type selects one explicitly.`;
 
 const MAX_SCOPE_BYTES = 16 * 1024;
 const DEFAULT_THRESHOLD = 0.8;
@@ -44,6 +51,7 @@ const OPTIONS = {
   model: { type: "string" },
   endpoint: { type: "string" },
   "api-key-env": { type: "string" },
+  "pi-model-type": { type: "string" },
   threshold: { type: "string" },
   "max-comments": { type: "string" },
   concurrency: { type: "string" },
@@ -56,7 +64,11 @@ const OPTIONS = {
 type TextStream = AsyncIterable<Uint8Array | string>;
 type CommentScorer = (comment: DiffComment, scope: string) => Promise<CommentScores>;
 type ScoringBackend =
-  | { readonly kind: "pi"; readonly model: string }
+  | {
+      readonly kind: "pi";
+      readonly model: string;
+      readonly modelType: PiModelType | undefined;
+    }
   | { readonly kind: "http"; readonly options: CommentProviderOptions };
 interface CliDependencies {
   readonly environment?: NodeJS.ProcessEnv;
@@ -82,6 +94,8 @@ interface Failure extends Partial<CommentLocation> {
 
 interface Result {
   readonly complete: boolean;
+  /** The kind of Pi model that scored the comments. Present once Pi has resolved the model. */
+  readonly piModelType?: PiModelType;
   readonly threshold: number;
   readonly extracted: number;
   readonly scored: number;
@@ -135,6 +149,7 @@ function parseBackend(
   model: string | undefined,
   endpoint: string | undefined,
   apiKeyEnv: string | undefined,
+  piModelType: string | undefined,
 ): ScoringBackend {
   if (provider === "pi") {
     if (endpoint !== undefined || apiKeyEnv !== undefined) {
@@ -143,8 +158,12 @@ function parseBackend(
     if (model === undefined || !isQualifiedPiCommentModel(model)) {
       usage("Pi scoring requires a qualified --model PROVIDER/MODEL.");
     }
-    return { kind: "pi", model };
+    if (piModelType !== undefined && piModelType !== "decision" && piModelType !== "chat") {
+      usage("Set --pi-model-type to decision or chat.");
+    }
+    return { kind: "pi", model, modelType: piModelType };
   }
+  if (piModelType !== undefined) usage("--pi-model-type requires --provider pi.");
   if (
     provider !== "typesafe" &&
     provider !== "cloudflare" &&
@@ -198,7 +217,13 @@ function parseOptions(rawArgs: readonly string[]) {
   ) {
     usage("Choose either --scope TEXT or --scope-file FILE with a nonempty task scope.");
   }
-  const backend = parseBackend(provider, values.model, values.endpoint, values["api-key-env"]);
+  const backend = parseBackend(
+    provider,
+    values.model,
+    values.endpoint,
+    values["api-key-env"],
+    values["pi-model-type"],
+  );
   if (backend.kind === "pi" && values.concurrency !== undefined && values.concurrency !== "1") {
     usage("Pi scoring requires --concurrency 1.");
   }
@@ -313,52 +338,90 @@ function locationOf(comment: DiffComment, secret: string | undefined): CommentLo
   };
 }
 
+function individually(score: CommentScorer, concurrency: number): CommentBatchScorer {
+  return async (comments, scope, report) => {
+    let next = 0;
+    async function worker(): Promise<void> {
+      while (next < comments.length) {
+        const index = next;
+        next += 1;
+        const comment = comments[index];
+        if (comment === undefined) break;
+        try {
+          report.scores(index, await score(comment, scope));
+        } catch (error) {
+          report.failure(index, error);
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, comments.length) }, worker));
+  };
+}
+
 async function scoreComments(
   comments: readonly DiffComment[],
   options: CommandOptions,
   scope: string,
-  score: CommentScorer,
+  scoreBatch: CommentBatchScorer,
   secret: string | undefined,
   signal?: AbortSignal,
 ): Promise<Result> {
-  const count = Math.min(comments.length, options.maxComments);
+  const selected = comments.slice(0, options.maxComments);
   const outcomes: Outcome[] = [];
-  let next = 0;
-  async function worker(): Promise<void> {
-    while (next < count && !signal?.aborted) {
-      const index = next;
-      next += 1;
-      const comment = comments[index];
-      if (comment === undefined) break;
-      const location = locationOf(comment, secret);
-      try {
-        if (comment.oversized) throw new Error("[COMMENT_INPUT_LIMIT] Comment exceeds 8 KiB.");
-        const probabilities: CommentScores = await score(comment, scope);
-        outcomes[index] = {
-          findings: COMMENT_CATEGORIES.filter(
-            (category) => probabilities[category] >= options.threshold,
-          ).map((category) => ({ ...location, category, probability: probabilities[category] })),
-        };
-      } catch (error) {
-        if (signal?.aborted && error === signal.reason) return;
-        outcomes[index] = {
-          failure: {
-            ...location,
-            message: userError(
-              error,
-              "Decision scoring failed.",
-              secret === undefined ? [] : [secret],
-            ),
-          },
-        };
-      }
-    }
+  const secrets = secret === undefined ? [] : [secret];
+  const fail = (index: number, error: unknown): void => {
+    const comment = selected[index];
+    if (comment === undefined) return;
+    outcomes[index] = {
+      failure: {
+        ...locationOf(comment, secret),
+        message: userError(error, "Decision scoring failed.", secrets),
+      },
+    };
+  };
+  const eligible: number[] = [];
+  for (const [index, comment] of selected.entries()) {
+    if (comment.oversized) fail(index, new Error("[COMMENT_INPUT_LIMIT] Comment exceeds 8 KiB."));
+    else eligible.push(index);
   }
-  await Promise.all(Array.from({ length: Math.min(options.concurrency, count) }, worker));
+  let piModelType: PiModelType | undefined;
+  const batchFailures: Failure[] = [];
+  try {
+    await scoreBatch(
+      eligible.flatMap((index) => selected[index] ?? []),
+      scope,
+      {
+        modelType: (type) => {
+          piModelType = type;
+        },
+        scores: (position, probabilities) => {
+          const index = eligible[position];
+          const comment = index === undefined ? undefined : selected[index];
+          if (index === undefined || comment === undefined) return;
+          const location = locationOf(comment, secret);
+          outcomes[index] = {
+            findings: COMMENT_CATEGORIES.filter(
+              (category) => probabilities[category] >= options.threshold,
+            ).map((category) => ({ ...location, category, probability: probabilities[category] })),
+          };
+        },
+        failure: (position, error) => {
+          const index = eligible[position];
+          if (index !== undefined) fail(index, error);
+        },
+      },
+    );
+  } catch (error) {
+    if (!signal?.aborted || error !== signal.reason)
+      batchFailures.push({ message: userError(error, "Decision scoring failed.", secrets) });
+  }
   const findings = outcomes.flatMap((outcome) => ("findings" in outcome ? outcome.findings : []));
-  const failures = outcomes.flatMap((outcome) => ("failure" in outcome ? [outcome.failure] : []));
-  const omitted = comments.length - count;
-  const scored = outcomes.length - failures.length;
+  const failures = [
+    ...outcomes.flatMap((outcome) => ("failure" in outcome ? [outcome.failure] : [])),
+    ...batchFailures,
+  ];
+  const omitted = comments.length - selected.length;
+  const scored = outcomes.filter((outcome) => "findings" in outcome).length;
   if (signal?.aborted) {
     failures.push({
       message: userError(signal.reason, "[COMMENT_PI_INTERRUPTED] Pi scoring stopped.", []),
@@ -366,6 +429,7 @@ async function scoreComments(
   }
   return {
     complete: failures.length === 0 && omitted === 0,
+    ...(piModelType === undefined ? {} : { piModelType }),
     threshold: options.threshold,
     extracted: comments.length,
     scored,
@@ -383,7 +447,8 @@ function formatText(result: Result): string {
       result.extracted +
       " comments. " +
       result.findings.length +
-      (result.findings.length === 1 ? " finding." : " findings."),
+      (result.findings.length === 1 ? " finding." : " findings.") +
+      (result.piModelType === undefined ? "" : ` Pi model type: ${result.piModelType}.`),
   ];
   for (const finding of result.findings) {
     lines.push(`${formatLocation(finding)} ${finding.category} (${finding.probability})`);
@@ -426,11 +491,14 @@ export async function runCheckCommentsCli(
   try {
     const score =
       backend.kind === "pi"
-        ? createPiCommentScorer(backend.model, interruption?.signal)
-        : createCommentScorer(
-            backend.options,
-            environment,
-            dependencies.fetch === undefined ? {} : { fetch: dependencies.fetch },
+        ? createPiCommentBatchScorer(backend.model, backend.modelType, interruption?.signal)
+        : individually(
+            createCommentScorer(
+              backend.options,
+              environment,
+              dependencies.fetch === undefined ? {} : { fetch: dependencies.fetch },
+            ),
+            options.concurrency,
           );
     const scope = await readScope(options);
     const comments = await readComments(options, dependencies.stdin ?? process.stdin);

@@ -9,6 +9,7 @@ import { runEvalCli } from "./eval-command.js";
 import { runGitHubDeepReviewCli } from "./github/deep-review/command.js";
 import { formatModelCatalog, modelCatalogJson } from "./model-catalog-output.js";
 import { PIONEER_VERSION } from "./package-metadata.js";
+import { openPiDecisionRuntime } from "./pi-decision.js";
 import { checkPiReadiness } from "./pi-readiness.js";
 import { canonicalControllerOutputPath } from "./review/isolation.js";
 import { validateRpcOutputLimitMiB } from "./review/rpc-limits.js";
@@ -127,13 +128,31 @@ async function main(): Promise<void> {
       const args = [...rawArgs];
       const logPath = takeOption(args, "--work-log");
       const piHomeSource = takeOption(args, "--pi-home");
+      const type = takeOption(args, "--type") ?? "chat";
       const json = takeFlag(args, "--json");
       const noExtensions = takeFlag(args, "--no-extensions");
-      if (args.length > 0) usage();
+      if (args.length > 0 || (type !== "chat" && type !== "decision")) usage();
+      // Decision-model discovery never loads or stages user extensions.
+      if (type === "decision" && logPath !== undefined) usage();
       const environment =
         piHomeSource === undefined
           ? process.env
           : { ...process.env, PI_CODING_AGENT_DIR: path.resolve(piHomeSource) };
+      if (type === "decision") {
+        const runtime = await openPiDecisionRuntime({ environment, network: "full" });
+        if (runtime === undefined)
+          throw new Error(
+            "[PI_DECISION_UNSUPPORTED] Decision models require the official Pi package, version 0.99.0 or newer.",
+          );
+        const models = runtime.models.filter((model) => model.available);
+        await runtime.close();
+        process.stdout.write(
+          json
+            ? `${JSON.stringify(modelCatalogJson(runtime.version, models), null, 2)}\n`
+            : formatModelCatalog(models),
+        );
+        return;
+      }
       const workLog =
         logPath === undefined
           ? undefined

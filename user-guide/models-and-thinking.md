@@ -20,6 +20,12 @@ For machine-readable output:
 pioneer models --json
 ```
 
+For the decision models that [comment checks](reviewing-code.md#check-changed-comments) can use through Pi:
+
+```bash
+pioneer models --type decision
+```
+
 Pioneer reads Pi's offline model catalog and skips optional startup network checks. If Pi reports invalid `models.json`, Pioneer rejects the entire list.
 
 ## Select a model

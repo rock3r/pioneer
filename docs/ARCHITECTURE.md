@@ -69,6 +69,7 @@ The plugin contains instructions only. Agent Plugins v1, Codex, and Claude manif
 | Public API | `src/index.ts` | Export the supported TypeScript surface |
 | Deep review | `src/deep-review/*`, `src/github/deep-review/*` | Versioned council/president orchestration, schemas, bundled inspection extension, and GitHub adapter |
 | Comment checks | `src/check-comments/*` | Parse unified diffs, select changed comments, and score candidates through a direct HTTPS API or a tool-free native Pi actor |
+| Pi decision models | `src/pi-decision.ts`, `src/pi-decision-worker.ts` | List Pi's decision models and call its native decision API from a sandboxed worker |
 
 Dependencies flow from adapters and orchestration toward validation and transport helpers. Plugin files do not duplicate policy.
 
@@ -143,7 +144,11 @@ See [REVIEW-TRANSPORT.md](REVIEW-TRANSPORT.md) for the RPC contract and [SECURIT
 
 The comment checker accepts an explicit diff or collects patches through the guarded Git controller. Language-specific lexical rules extract added or modified comment blocks. Each candidate travels with task scope and clipped new-side hunk context. Direct decision APIs validate an operator-selected credential and separate quoted JSON evidence from the fixed questions.
 
-An explicit `--provider pi --model PROVIDER/MODEL` selection classifies the same evidence with a tool-free actor inside the native sandbox on macOS or Linux. Pi scores one candidate at a time. `SIGINT` and `SIGTERM` stop the Pi batch, terminate the active actor, and wait for runtime cleanup. Both backends validate the returned scores before combining findings in diff order. The CLI distinguishes complete scoring, findings that trip the CI gate, and incomplete scoring. [Comment-check CLI reference](CLI-REFERENCE.md#pioneer-check-comments)
+An explicit `--provider pi --model PROVIDER/MODEL` selection classifies the same evidence with a tool-free actor inside the native sandbox on macOS or Linux. A chat model scores one candidate at a time over Pi's RPC mode.
+
+Pi exposes decision models only through its package API, so the controller stages a small worker for them. The worker runs in the same sandbox and loads the model runtime of the installed Pi. It first returns the decision-model catalog. The controller matches the exact requested name and binds provider-only networking to that model. It then writes batches of evidence and the fixed questions to private request files outside the actor's writable paths. The worker returns JSON records, and the controller validates every index, status, and probability. An installed Pi without a decision API has no decision models. The method comes from the requested name or `--pi-model-type`, never from a scoring failure.
+
+`SIGINT` and `SIGTERM` stop the Pi batch, terminate the active actor, and wait for runtime cleanup. Both backends validate the returned scores before combining findings in diff order. The CLI distinguishes complete scoring, findings that trip the CI gate, and incomplete scoring. [Comment-check CLI reference](CLI-REFERENCE.md#pioneer-check-comments)
 
 ## Review OAuth lifecycle
 

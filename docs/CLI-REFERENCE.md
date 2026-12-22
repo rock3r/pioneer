@@ -165,7 +165,7 @@ Pioneer gives Pi a per-run placeholder and routes requests for the selected mode
 
 ## `pioneer check-comments`
 
-Check added or edited comments for skipped requirements, dismissed edge cases, and unfinished TODOs within a task's scope. Direct decision APIs are available on macOS, Linux, and Windows and run independently of Pi.
+Check added or edited comments for skipped requirements, dismissed edge cases, unfinished TODOs, unverified assumptions, and cut corners within a task's scope. Direct decision APIs are available on macOS, Linux, and Windows and run independently of Pi.
 
 ```bash
 pioneer check-comments --source . --git staged --scope-file task.md --json --fail-on-findings
@@ -175,7 +175,12 @@ git diff --no-color origin/main...HEAD |
 
 Choose one diff input and one task-scope input. Git mode accepts `staged`, `working-tree`, `commit:REF`, and `range:FROM...TO` or `range:FROM..TO`. Repeat `--git` or list multiple targets after it. Working-tree mode checks tracked changes. Use `--diff-file FILE` for a UTF-8 unified diff, or `--diff-file -` for standard input.
 
-On macOS or Linux, choose `--provider pi` explicitly to classify comments with a configured Pi model. Use an exact qualified name from `pioneer models --no-extensions` in place of `PROVIDER/MODEL`. The classifier starts with user extensions disabled.
+On macOS or Linux, choose `--provider pi` explicitly to classify comments with a model configured in Pi. The classifier starts with user extensions disabled. Pioneer selects the scoring method from the exact name:
+
+- If Pi lists the name as a decision model, Pioneer calls Pi's native decision API. This requires the official Pi package at version `0.99.0` or newer. List available names with `pioneer models --type decision`.
+- Otherwise the name must be a chat model from `pioneer models --no-extensions`.
+
+Pass `--pi-model-type decision` or `--pi-model-type chat` to require one method. Use `chat` when a chat model and a decision model share a name. If Pi knows the decision model but has no usable credential for it, scoring fails with `[COMMENT_PI_DECISION_UNAVAILABLE]`. Pioneer never switches from a decision model to a chat model. The sandbox receives credentials stored in Pi and no API-key environment variables. Sign in or store the key in Pi first. JSON output reports the method in `piModelType`.
 
 The classifier uses `provider-only` networking. A model can appear in the Pi catalog even when Pioneer needs an explicit endpoint to reach it. For a provider without a built-in hostname mapping, set its public HTTPS `baseUrl` in the Pi agent directory's `models.json` before running the check. Without a known endpoint, Pioneer returns exit `3`.
 
@@ -184,7 +189,7 @@ pioneer check-comments --source . --git staged --scope-file task.md \
   --provider pi --model PROVIDER/MODEL --json --fail-on-findings
 ```
 
-The Pi classifier runs in a tool-free native sandbox and uses Pi's provider configuration. Omit `--endpoint` and `--api-key-env` when using Pi. It scores one comment at a time. General-purpose LLMs typically cost more than dedicated decision models for this task and can be less accurate. LLM classification is an explicit fallback only. A decision-provider failure leaves scoring incomplete (exit `3`). Callers must never turn this exit into an automatic retry through Pi.
+The Pi classifier runs in a tool-free native sandbox and uses Pi's provider configuration. Omit `--endpoint` and `--api-key-env` when using Pi. Decision models score batches of up to 32 comments per sandboxed process, with up to four requests at a time. Chat models score one comment at a time. General-purpose LLMs typically cost more than dedicated decision models for this task and can be less accurate. LLM classification is an explicit fallback only. A decision-provider failure leaves scoring incomplete (exit `3`). Callers must never turn this exit into an automatic retry through Pi.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -193,9 +198,10 @@ The Pi classifier runs in a tool-free native sandbox and uses Pi's provider conf
 | `--model ID` | provider default | A direct API model or alias, or the required exact `PROVIDER/MODEL` for Pi |
 | `--endpoint HTTPS_URL` | provider default | Direct providers only. Full HTTPS endpoint with the selected provider's request and response format |
 | `--api-key-env VAR` | provider default | Direct providers only. Name of the environment variable containing the credential |
+| `--pi-model-type TYPE` | from the model name | Pi only. Require a `decision` or `chat` model |
 | `--threshold FLOAT` | `0.8` | Inclusive minimum score, from `0` to `1` |
 | `--max-comments N` | `50` | Maximum comments to score, from `1` to `1000` |
-| `--concurrency N` | `4` for direct APIs, `1` for Pi | Maximum simultaneous direct API requests, from `1` to `16`. Pi accepts `1`. |
+| `--concurrency N` | `4` for direct APIs | Maximum simultaneous direct API requests, from `1` to `16`. Not configurable for Pi. |
 | `--allow-partial-clone` | disabled | Allow bounded offline Git inspection from a partial clone with all required objects already available |
 | `--json` | disabled | Emit one JSON result to stdout |
 | `--fail-on-findings` | disabled | Return exit `2` when scoring is complete and findings exist |
@@ -206,11 +212,19 @@ The Pi classifier runs in a tool-free native sandbox and uses Pi's provider conf
 | `cloudflare` | `@cf/cloudflare/clef` | `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Supports `@cf/cloudflare/clef-flash`. [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/models/clef/) |
 | `gemini` | `gemini-decision-1` | `GEMINI_API_KEY`. [Gemini Decisions API](https://aistudio.google.com/api-reference/decisions/create-decision) |
 | `custom` | required | Set `--endpoint`, `--model`, and `--api-key-env` for a System One-compatible HTTPS gateway using Bearer authentication. |
-| `pi` | exact `PROVIDER/MODEL` required | Uses the configured Pi provider on macOS or Linux. |
+| `pi` | exact `PROVIDER/MODEL` required | Uses the decision or chat model configured in Pi on macOS or Linux. |
+
+| Category | The comment shows that the code |
+| --- | --- |
+| `excuse_skipped_ask` | skips required work or a required check |
+| `dismissed_edge_case` | dismisses a named failure case that the task still requires |
+| `in_scope_todo` | leaves required work for later |
+| `unverified_assumption` | relies on a guess that nothing in the task or nearby code establishes |
+| `cut_corner` | uses a stub, hardcoded value, hack, or simplification in place of required behavior |
 
 The extractor supports Go, JavaScript and TypeScript including JSX and TSX, Python, Rust, C and C++, Java, Kotlin, Swift, shell, YAML, TOML, SQL, Lua, HTML, and Markdown. It ignores common lockfiles, generated and minified files, license headers, and compiler and linter directives. It uses the visible diff to track syntax, so a comment or literal opener outside the hunk can affect classification.
 
-Each classification sends the task scope, one candidate comment, and nearby new-side hunk lines to the selected backend. Findings contain the path, new-side line range, category, and score in the `probability` field. Direct decision APIs return yes probabilities. Pi supplies self-estimated scores from `0` to `1` using the same field and threshold. JSON also reports `complete`, `threshold`, `extracted`, `scored`, `omitted`, and sanitized `failures`. File or stdin diffs are limited to 8 MiB, with the Git collector's smaller inspection limits applying to Git input. Direct API attempts time out after 10 seconds and may retry once on a transient failure.
+Each classification sends the task scope, one candidate comment, and nearby new-side hunk lines to the selected backend. Findings contain the path, new-side line range, category, and score in the `probability` field. Decision models return yes probabilities. Pi chat models supply self-estimated scores from `0` to `1` using the same field and threshold. JSON also reports `complete`, `threshold`, `extracted`, `scored`, `omitted`, and sanitized `failures`. File or stdin diffs are limited to 8 MiB, with the Git collector's smaller inspection limits applying to Git input. Direct API attempts time out after 10 seconds and may retry once on a transient failure.
 
 Exit `0` means scoring completed. Exit `1` means invalid CLI arguments. Exit `2` means scoring completed with findings and `--fail-on-findings` was set. Exit `3` means the result is incomplete due to an input, configuration, scoring, or comment-limit failure. Results retain findings from completed scores when other requests fail.
 
@@ -223,8 +237,10 @@ Pass `--work-log /absolute/path/models.jsonl` to record the extension snapshot o
 List configured models with the review's offline Pi readiness probe:
 
 ```text
-pioneer models [--pi-home DIR] [--json] [--no-extensions] [--work-log FILE]
+pioneer models [--type chat|decision] [--pi-home DIR] [--json] [--no-extensions] [--work-log FILE]
 ```
+
+`--type decision` lists the decision models that have a credential stored in Pi. These names work with `check-comments --provider pi`, not with reviews or evals. This mode runs in the native sandbox on macOS and Linux and never loads extensions. It does not accept `--work-log`. The official Pi package at version `0.99.0` or newer is required.
 
 Human output sorts qualified `provider/model` names, one per line. `--json` prints a schema-versioned catalog:
 

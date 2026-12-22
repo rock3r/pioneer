@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -42,6 +44,114 @@ describe.skipIf(process.env.PIONEER_PI_EXTENSION_INTEGRATION !== "1")(
         }),
       ).rejects.toThrow("Source auth.json must be a regular file");
     });
+    it("lists decision models in the sandbox only when the installed Pi supports them", async () => {
+      const root = await createTempDir("pi-decision-catalog-");
+      const home = path.join(root, "agent");
+      await mkdir(home);
+      await writeFile(
+        path.join(home, "auth.json"),
+        JSON.stringify({ typesafe: { type: "api_key", key: "fixture-decision-key" } }),
+      );
+      const { stdout: version } = await execute("pi", ["--version"]);
+      const listed = await execute(
+        process.execPath,
+        [path.resolve("dist/review-cli.js"), "models", "--type", "decision", "--pi-home", home],
+        { timeout: 60_000 },
+      ).catch((error: { stderr: string }) => error);
+      if (version.trim().startsWith("0.80.")) {
+        expect(listed.stderr).toContain("[PI_DECISION_UNSUPPORTED]");
+        return;
+      }
+      expect("stdout" in listed && listed.stdout, listed.stderr).toBe("typesafe/jev-latest\n");
+    }, 90_000);
+
+    it("classifies through Pi's decision API without forwarding provider error text", async () => {
+      const { stdout: version } = await execute("pi", ["--version"]);
+      if (version.trim().startsWith("0.80.")) return;
+      const { parseDecisionOutcomes } = (await import(
+        path.resolve("dist/pi-decision.js")
+      )) as typeof import("../src/pi-decision.js");
+      const root = await createTempDir("pi-decision-worker-");
+      const home = path.join(root, "agent");
+      await mkdir(home);
+      const requests: unknown[] = [];
+      const server = createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("end", () => {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          requests.push({ authorization: request.headers.authorization, ...body });
+          const rejected = body.state.comment === "second";
+          response.writeHead(rejected ? 403 : 200, { "content-type": "application/json" });
+          response.end(
+            JSON.stringify(
+              rejected
+                ? { error: "fixture-private-diagnostic" }
+                : { answers: { stub: { type: "noul", noul: 0.75 } } },
+            ),
+          );
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      try {
+        // The sandbox blocks loopback, so this test runs only the worker, with fixture data.
+        const { port } = server.address() as AddressInfo;
+        await writeFile(
+          path.join(home, "models.json"),
+          JSON.stringify({ providers: { typesafe: { baseUrl: `http://127.0.0.1:${port}/v1` } } }),
+        );
+        await writeFile(
+          path.join(home, "auth.json"),
+          JSON.stringify({ typesafe: { type: "api_key", key: "fixture-decision-key" } }),
+        );
+        const requestFile = path.join(root, "request.json");
+        const questions = {
+          stub: { type: "bool", instructions: "Stub?", criteria: { true: "Yes", false: "No" } },
+        };
+        await writeFile(
+          requestFile,
+          JSON.stringify({
+            mode: "classify",
+            model: { provider: "typesafe", id: "jev-latest" },
+            questions,
+            states: [{ comment: "first" }, { comment: "second" }],
+            concurrency: 2,
+            timeoutMs: 10_000,
+          }),
+        );
+        const { installedPiRoot } = (await import(
+          path.resolve("dist/pi-extension-runtime.js")
+        )) as typeof import("../src/pi-extension-runtime.js");
+        const piRoot = await installedPiRoot(
+          await resolvePiCommand("pi", process.env),
+          process.env,
+        );
+        const { stdout, stderr } = await execute(
+          process.execPath,
+          [path.resolve("dist/pi-decision-worker.js"), piRoot, requestFile],
+          {
+            env: { PATH: process.env.PATH, HOME: root, PI_CODING_AGENT_DIR: home, PI_OFFLINE: "1" },
+            timeout: 30_000,
+          },
+        );
+        expect(parseDecisionOutcomes(stdout, 2, ["stub"])).toEqual([
+          { probabilities: { stub: 0.75 } },
+          { status: 403 },
+        ]);
+        expect(stdout + stderr).not.toContain("fixture-private-diagnostic");
+        expect(requests).toContainEqual(
+          expect.objectContaining({
+            authorization: "Bearer fixture-decision-key",
+            model: "jev-latest",
+            state: { comment: "first" },
+          }),
+        );
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
+    }, 60_000);
+
     it("discovers and refreshes a pinned provider absent from user extensions", async () => {
       const modulePath = path.resolve("dist/pi-extension-discovery.js");
       const { cleanupReviewRuntime, discoverPreparedExtensions, prepareReviewRuntime } =

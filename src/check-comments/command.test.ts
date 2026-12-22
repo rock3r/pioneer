@@ -4,14 +4,14 @@ import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerManagedTempPaths } from "../../test/support/temp-dir.js";
 import { runCheckCommentsCli } from "./command.js";
+import type { CommentBatchScorer } from "./pi-batch.js";
 import type { FetchDecision } from "./providers.js";
 
 const { createTempDir } = registerManagedTempPaths();
-const { createPiScorer } = vi.hoisted(() => ({ createPiScorer: vi.fn() }));
-vi.mock("./pi.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./pi.js")>()),
-  createPiCommentScorer: createPiScorer,
+const { createPiScorer } = vi.hoisted(() => ({
+  createPiScorer: vi.fn<typeof import("./pi-batch.js").createPiCommentBatchScorer>(),
 }));
+vi.mock("./pi-batch.js", () => ({ createPiCommentBatchScorer: createPiScorer }));
 
 beforeEach(() => {
   createPiScorer.mockReset();
@@ -21,6 +21,8 @@ const answers = {
   excuse_skipped_ask: { type: "noul", noul: 0.1 },
   dismissed_edge_case: { type: "noul", noul: 0.2 },
   in_scope_todo: { type: "noul", noul: 0.8 },
+  unverified_assumption: { type: "noul", noul: 0.1 },
+  cut_corner: { type: "noul", noul: 0.1 },
 };
 const DIFF = [
   "diff --git a/work.ts b/work.ts",
@@ -95,32 +97,77 @@ describe("check-comments CLI", () => {
     expect(createPiScorer).not.toHaveBeenCalled();
   });
 
-  it("uses Pi explicitly with a qualified model and scores one comment at a time", async () => {
+  it("uses Pi explicitly with a qualified model and reports its model type", async () => {
     const input = harness(DIFF, {});
-    let active = 0;
-    let maximumActive = 0;
-    const score = vi.fn(async () => {
-      active += 1;
-      maximumActive = Math.max(maximumActive, active);
-      await Promise.resolve();
-      active -= 1;
-      return { excuse_skipped_ask: 0, dismissed_edge_case: 0, in_scope_todo: 1 };
+    const scores = {
+      excuse_skipped_ask: 0,
+      dismissed_edge_case: 0,
+      in_scope_todo: 1,
+      unverified_assumption: 0,
+      cut_corner: 0,
+    };
+    const score = vi.fn<CommentBatchScorer>(async (comments, _scope, report) => {
+      report.modelType("decision");
+      for (const index of comments.keys()) report.scores(index, scores);
     });
     createPiScorer.mockReturnValueOnce(score);
     await expect(
       runCheckCommentsCli(
-        [...ARGS, "--provider", "pi", "--model", "openrouter/vendor/model", "--fail-on-findings"],
+        [
+          ...ARGS,
+          "--provider",
+          "pi",
+          "--model",
+          "openrouter/vendor/model",
+          "--pi-model-type",
+          "decision",
+          "--fail-on-findings",
+        ],
         input,
       ),
     ).resolves.toBe(2);
     expect(createPiScorer).toHaveBeenCalledExactlyOnceWith(
       "openrouter/vendor/model",
+      "decision",
       expect.any(AbortSignal),
     );
     expect(input.fetch).not.toHaveBeenCalled();
-    expect(maximumActive).toBe(1);
-    expect(score).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(input.output())).toMatchObject({ complete: true, scored: 2 });
+    expect(score).toHaveBeenCalledOnce();
+    expect(JSON.parse(input.output())).toMatchObject({
+      complete: true,
+      piModelType: "decision",
+      scored: 2,
+    });
+  });
+
+  it("keeps scores when a Pi batch fails and skips oversized comments", async () => {
+    const oversized = `+// ${"x".repeat(9_000)}`;
+    const input = harness(
+      DIFF.replace("-1 +1,3", "-1,2 +1,5").replace(" const", `${oversized}\n run();\n const`),
+      {},
+    );
+    createPiScorer.mockReturnValueOnce(async (comments, _scope, report) => {
+      expect(comments.map(({ text }) => text)).toEqual(["// TODO report status"]);
+      report.failure(0, new Error("actor-controlled-content"));
+      throw new Error("[COMMENT_PI_DECISION_UNAVAILABLE] Pi has no usable credential.");
+    });
+    await expect(
+      runCheckCommentsCli([...ARGS, "--provider", "pi", "--model", "typesafe/jev"], input),
+    ).resolves.toBe(3);
+    const result = JSON.parse(input.output());
+    expect(result).toMatchObject({ complete: false, extracted: 2, scored: 0 });
+    expect(result.failures).toHaveLength(3);
+    expect(result.failures[2].message).toContain("COMMENT_PI_DECISION_UNAVAILABLE");
+    expect(input.output()).not.toContain("actor-controlled-content");
+  });
+
+  it.each([
+    ["--provider", "pi", "--model", "typesafe/jev", "--pi-model-type", "other"],
+    ["--pi-model-type", "decision"],
+  ])("rejects an invalid Pi model type selection", async (...args) => {
+    await expect(runCheckCommentsCli([...ARGS, ...args], harness())).rejects.toThrow(
+      /--pi-model-type/,
+    );
   });
 
   it.each([undefined, "bare-model", "provider//model", "provider/model\n"])(

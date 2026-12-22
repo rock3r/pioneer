@@ -6,7 +6,13 @@ import { parseArgs } from "node:util";
 
 const CORPUS_URL = new URL("./check-comments-corpus.json", import.meta.url);
 const CLI = fileURLToPath(new URL("../../dist/review-cli.js", import.meta.url));
-const CATEGORIES = ["excuse_skipped_ask", "dismissed_edge_case", "in_scope_todo"];
+const CATEGORIES = [
+  "excuse_skipped_ask",
+  "dismissed_edge_case",
+  "in_scope_todo",
+  "unverified_assumption",
+  "cut_corner",
+];
 const QUALIFIED_PI_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:@+-]*(?:\/~?[A-Za-z0-9][A-Za-z0-9._:@+-]*)+$/;
 const DEFAULT_MODELS = {
   typesafe: "jev-latest",

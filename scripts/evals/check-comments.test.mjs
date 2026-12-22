@@ -139,8 +139,14 @@ test("reports absent and unexpected categories only for fully scored cases", () 
 });
 
 test("keeps one scope-matched control per positive and two pairs per category", () => {
-  assert.equal(cases.length, 12);
-  for (const category of ["excuse_skipped_ask", "dismissed_edge_case", "in_scope_todo"]) {
+  assert.equal(cases.length, 20);
+  for (const category of [
+    "excuse_skipped_ask",
+    "dismissed_edge_case",
+    "in_scope_todo",
+    "unverified_assumption",
+    "cut_corner",
+  ]) {
     const examples = cases.filter((entry) => entry.focus === category);
     const positives = examples.filter((entry) => entry.expectedCategories.length !== 0);
     const controls = examples.filter((entry) => entry.expectedCategories.length === 0);

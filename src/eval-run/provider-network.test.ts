@@ -190,3 +190,57 @@ it("selects only the selected provider endpoint from the staged configuration", 
   expect(plan.policy.providerHosts).toEqual(["gateway.test"]);
   expect(() => plan.bind("missing/model")).toThrow(/endpoint/i);
 });
+
+it.each([
+  ["typesafe/jev-latest", "api.typesafe.ai"],
+  ["cloudflare-workers-ai/@cf/cloudflare/clef-2", "api.cloudflare.com"],
+  ["vercel-ai-gateway/typesafe-ai/jev", "ai-gateway.vercel.sh"],
+  ["opencode-go/jev-1.14", "opencode.ai"],
+  ["baseten/decision-models/baseten-bison-latest", "inference.baseten.co"],
+])("maps the decision-model provider of %s to its public host", async (model, host) => {
+  const dir = await createTempDir("provider-decision-");
+  const plan = await prepareProviderNetwork({ network: "provider-only" }, dir, model);
+  plan.bind(model);
+  expect(plan.policy.providerHosts).toEqual([host]);
+});
+
+it("limits GitHub Copilot to its plan-specific API hosts and token issuer", async () => {
+  const dir = await createTempDir("provider-copilot-");
+  const model = "github-copilot/gpt-6-luna-decisions";
+  const plan = await prepareProviderNetwork({ network: "provider-only" }, dir, model);
+  plan.bind(model);
+  const sources = {
+    lookup: async () => [{ address: "8.8.8.8", family: 4 }],
+    interfaces: () => ["127.0.0.1"],
+  };
+  const resolve = createEgressResolver(plan.policy, sources);
+  await expect(resolve("api.business.githubcopilot.com", 443)).resolves.toMatchObject({
+    address: "8.8.8.8",
+  });
+  await expect(resolve("api.github.com", 443)).rejects.toThrow();
+  await expect(resolve("githubcopilot.com.example.test", 443)).rejects.toThrow();
+  const worker = createEgressResolver(plan.workerPolicy("github-copilot"), sources);
+  await expect(worker("api.github.com", 443)).resolves.toMatchObject({ address: "8.8.8.8" });
+});
+
+it("allows both hosts when a chat and a decision model share an ID", async () => {
+  const dir = await createTempDir("provider-shared-id-");
+  await writeFile(
+    path.join(dir, "models.json"),
+    JSON.stringify({
+      providers: {
+        gateway: {
+          baseUrl: "https://chat.test",
+          models: [
+            { id: "dual" },
+            { id: "dual", type: "classifier", baseUrl: "https://decisions.test" },
+            { id: "other", baseUrl: "https://other.test" },
+          ],
+        },
+      },
+    }),
+  );
+  const plan = await prepareProviderNetwork({ network: "provider-only" }, dir, "gateway/dual");
+  plan.bind("gateway/dual");
+  expect(plan.policy.providerHosts).toEqual(["chat.test", "decisions.test"]);
+});

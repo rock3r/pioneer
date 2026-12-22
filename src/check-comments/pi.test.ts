@@ -28,7 +28,13 @@ const runtime = {
   home: { environment: { PI_CODING_AGENT_DIR: "/fixture/isolated-agent" } },
   providerNetwork: { bind },
 } as unknown as PreparedReviewRuntime;
-const scores = { excuse_skipped_ask: 0, dismissed_edge_case: 0.1, in_scope_todo: 0.9 };
+const scores = {
+  excuse_skipped_ask: 0,
+  dismissed_edge_case: 0.1,
+  in_scope_todo: 0.9,
+  unverified_assumption: 0.2,
+  cut_corner: 0.3,
+};
 const comment = {
   path: "private-path.ts",
   text: "// TODO do <validation>",

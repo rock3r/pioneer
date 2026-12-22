@@ -124,7 +124,7 @@ if (SCENARIO.actor.kind === "classify-comment") {
       setInterval(() => {}, 10_000);
       return;
     }
-    const content = JSON.stringify({excuse_skipped_ask: 0, dismissed_edge_case: 0, in_scope_todo: 1});
+    const content = JSON.stringify({excuse_skipped_ask: 0, dismissed_edge_case: 0, in_scope_todo: 1, unverified_assumption: 0, cut_corner: 0});
     console.log(JSON.stringify({type: "message_end", message: {role: "assistant", content}}));
     console.log(JSON.stringify({type: "agent_settled"}));
   });
