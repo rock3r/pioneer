@@ -1,9 +1,12 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { registerManagedTempPaths } from "../../test/support/temp-dir.js";
 import type { CommandRunner } from "./driver.js";
 import { encodePng } from "./png.js";
 import { createSpectreDriver, parseSpectreNodes } from "./spectre-driver.js";
+
+const { createTempDir } = registerManagedTempPaths();
 
 const node = (extra: object) => ({
   key: "window:0:0:9",
@@ -89,6 +92,41 @@ describe("Spectre driver", () => {
     expect(calls.some((call) => call.startsWith("capture pid-7 --window 1"))).toBe(true);
     expect(calls).toContain("click pid-7 window:0:0:9 --json");
     expect(calls.at(-1)).toBe("detach pid-7 --json");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "stops an app whose launcher has already exited",
+    async () => {
+      const root = await createTempDir("ui-critique-launcher-");
+      const pidFile = path.join(root, "pid");
+      const launcher = path.join(root, "launch.sh");
+      await writeFile(launcher, `#!/bin/sh\nsleep 60 &\necho $! > ${pidFile}\n`, { mode: 0o755 });
+      const run: CommandRunner = async () => {
+        throw new Error("no such JVM");
+      };
+      await expect(
+        createSpectreDriver({ command: [launcher], platform: "macos", run }),
+      ).rejects.toThrow(/UI_CRITIQUE_TARGET_UNAVAILABLE/);
+      const pid = Number(await readFile(pidFile, "utf8"));
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), 3000);
+    },
+    15_000,
+  );
+
+  it("refuses a capture outside its own directory", async () => {
+    const run: CommandRunner = async (_executable, args) =>
+      Buffer.from(
+        JSON.stringify(
+          args[0] === "attach"
+            ? { sessionId: "pid-7", sessionInfo: { driverKind: "synthetic" } }
+            : args[0] === "windows"
+              ? { windows: [{ index: 0 }] }
+              : { captureJson: "/etc/hosts", screenshotPng: "/etc/hosts" },
+        ),
+      );
+    const driver = await createSpectreDriver({ pid: 7, platform: "macos", run });
+    await expect(driver.capture()).rejects.toThrow(/UI_CRITIQUE_CAPTURE_FAILED/);
+    await driver.close();
   });
 
   it("refuses a target that needs the operator's real pointer unless allowed", async () => {

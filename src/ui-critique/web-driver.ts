@@ -8,6 +8,7 @@ import { isRecord } from "../deep-review/validate.js";
 import {
   type Bounds,
   pause,
+  settledWithin,
   type UiDriver,
   UiDriverError,
   type UiElement,
@@ -137,6 +138,7 @@ function blend(top: Color, bottom: Color): Color {
 /** Chrome DevTools Protocol over inherited pipes, so no debugging port is exposed. */
 class DevTools {
   private nextId = 0;
+  private stopped = false;
   private buffered = "";
   private readonly pending = new Map<
     number,
@@ -154,7 +156,7 @@ class DevTools {
     output.on("data", (chunk: string) => this.accept(chunk));
     output.once("close", () => this.fail());
     output.once("error", () => this.fail());
-    input.once("error", () => this.fail());
+    input.on("error", () => this.fail());
   }
 
   onEvent(
@@ -169,6 +171,7 @@ class DevTools {
     params: Readonly<Record<string, unknown>> = {},
     sessionId?: string,
   ): Promise<Record<string, unknown>> {
+    if (this.stopped) throw new UiDriverError("UI_CRITIQUE_TARGET_UNAVAILABLE", "Chrome stopped");
     this.nextId += 1;
     const id = this.nextId;
     return await new Promise((resolve, reject) => {
@@ -195,7 +198,13 @@ class DevTools {
   private accept(chunk: string): void {
     this.buffered += chunk;
     for (let end = this.buffered.indexOf("\0"); end >= 0; end = this.buffered.indexOf("\0")) {
-      const message: unknown = JSON.parse(this.buffered.slice(0, end));
+      let message: unknown;
+      try {
+        message = JSON.parse(this.buffered.slice(0, end));
+      } catch {
+        this.fail();
+        return;
+      }
       this.buffered = this.buffered.slice(end + 1);
       if (!isRecord(message)) continue;
       if (typeof message.id === "number") {
@@ -218,6 +227,7 @@ class DevTools {
   }
 
   private fail(): void {
+    this.stopped = true;
     for (const waiting of this.pending.values()) {
       waiting.reject(new UiDriverError("UI_CRITIQUE_TARGET_UNAVAILABLE", "Chrome stopped"));
     }
@@ -402,7 +412,10 @@ export async function createWebDriver(options: WebDriverOptions): Promise<UiDriv
   });
   const close = async (): Promise<void> => {
     child.kill();
-    await Promise.race([exited, pause(3000).then(() => child.kill("SIGKILL"))]);
+    if (!(await settledWithin(exited, 3000))) {
+      child.kill("SIGKILL");
+      await settledWithin(exited, 3000);
+    }
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
   try {
@@ -540,21 +553,24 @@ async function connect(
       motion: true,
     },
     async launch() {
+      let stop = (): void => {};
       const loaded = new Promise<void>((resolve) => {
-        const stop = tools.onEvent((method, _params, source) => {
-          if (method !== "Page.loadEventFired" || source !== session) return;
-          stop();
-          resolve();
+        stop = tools.onEvent((method, _params, source) => {
+          if (method === "Page.loadEventFired" && source === session) resolve();
         });
       });
-      const result = await page("Page.navigate", { url: target.href });
-      if (typeof result.errorText === "string" && result.errorText) {
-        throw new UiDriverError(
-          "UI_CRITIQUE_TARGET_UNAVAILABLE",
-          `Chrome could not open ${target.origin}: ${result.errorText}`,
-        );
+      try {
+        const result = await page("Page.navigate", { url: target.href });
+        if (typeof result.errorText === "string" && result.errorText) {
+          throw new UiDriverError(
+            "UI_CRITIQUE_TARGET_UNAVAILABLE",
+            `Chrome could not open ${target.origin}: ${result.errorText}`,
+          );
+        }
+        await settledWithin(loaded, 15_000);
+      } finally {
+        stop();
       }
-      await Promise.race([loaded, pause(15_000)]);
       await pause(600);
     },
     async capture() {
@@ -685,8 +701,8 @@ async function connect(
         await pause(400);
         await action();
         await pause(1500);
-        await page("Page.stopScreencast");
       } finally {
+        await page("Page.stopScreencast").catch(() => {});
         stop();
       }
       const start = encoded[0]?.atMs ?? 0;

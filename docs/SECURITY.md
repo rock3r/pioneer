@@ -295,11 +295,12 @@ The gateway checks a random per-seat token, limits request size and runs calls o
 The target stays fixed:
 
 - Web runs use a temporary Chrome profile without the operator's cookies. Top-level navigation outside the target's origin is blocked, new tabs are closed and downloads are denied. The page itself can send requests as usual. DevTools uses inherited pipes, so there is no debugging port.
-- On Android and iOS, Pioneer compares the front app with the target. When another app is in front, it withholds the screenshot and the element list, and refuses input until the target returns. System permission, share and photo-picker surfaces are allowed on Android.
+- On Android, Pioneer lists the visible windows before and after each capture. If a window belongs to another app, the notification shade is open, or the owner is unknown, it withholds the screenshot and the element list and refuses input. This includes split screen and picture-in-picture. System permission, share and photo-picker surfaces are allowed. During a recording it checks several times a second and discards the recording if another window appeared.
+- On iOS, Pioneer compares the front process with the process that it launched, before and after each capture. It withholds everything when they differ or either is unknown.
 - A physical device is used only when the caller names its serial or UDID.
 - Pioneer stops only a desktop app that it started.
 
-Screenshots, element text, the brief and offered documents go to each selected model provider. Password values are left out of element lists. Screenshots show whatever the app shows, including notifications on a device. Evidence is stored with mode `0600` in a `0700` directory until the operator deletes it.
+Screenshots, element text, the brief and offered documents go to each selected model provider. Password values are left out of element lists. Screenshots show whatever the app shows, including notifications on a device. `--project` reads only the three named documents and refuses links that leave the project. Evidence is stored with mode `0600` in a `0700` directory until the operator deletes it.
 
 App content is untrusted. It can mislead a reviewer, but the reviewer can only use the app and submit. Instructions tell reviewers not to buy, publish, contact people or change accounts. That is a request to a model and not a control. Use test accounts and test data. The Markdown report escapes model and app text.
 

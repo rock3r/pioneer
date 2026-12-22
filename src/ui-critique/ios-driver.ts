@@ -115,7 +115,7 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
   const run = options.run ?? runCommand;
   const { udid, bundleId } = options;
   const physical = options.physical ?? false;
-  if (!/^[\w-]+$/.test(udid) || !/^[\w.-]+$/.test(bundleId) || bundleId.startsWith("-")) {
+  if (!/^\w[\w-]*$/.test(udid) || !/^[\w.-]+$/.test(bundleId) || bundleId.startsWith("-")) {
     throw new UiDriverError("UI_CRITIQUE_TARGET_INVALID", "iOS UDID or bundle ID is invalid");
   }
   const simctl = async (...args: string[]): Promise<string> =>
@@ -139,7 +139,7 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
 
   const restores = new Map<string, () => Promise<unknown>>();
   let appPid: number | undefined;
-  let left = false;
+  let left = true;
   const changeUi = async (option: string, value: string): Promise<void> => {
     if (!restores.has(option)) {
       const previous = await simctl("ui", udid, option);
@@ -147,11 +147,13 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
     }
     await simctl("ui", udid, option, value);
   };
+  /** False when either process is unknown, because the screen would go to a model provider. */
+  const isTarget = (tree: unknown): boolean => appPid !== undefined && frontPid(tree) === appPid;
   const assertInApp = (): void => {
     if (left) {
       throw new UiDriverError(
         "UI_CRITIQUE_APP_LEFT",
-        "Another app is in front. Relaunch the app before you continue.",
+        "Another app or a system alert is in front. Relaunch the app before you continue.",
       );
     }
   };
@@ -176,23 +178,32 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
       motion: !physical,
     },
     async launch() {
+      appPid = undefined;
       if (physical) {
-        await run("xcrun", [
-          "devicectl",
-          "device",
-          "process",
-          "launch",
-          "--terminate-existing",
-          "--device",
-          udid,
-          bundleId,
-        ]);
+        appPid = await withDirectory(async (directory) => {
+          const file = path.join(directory, "launch.json");
+          await run("xcrun", [
+            "devicectl",
+            "device",
+            "process",
+            "launch",
+            "--terminate-existing",
+            "--json-output",
+            file,
+            "--device",
+            udid,
+            bundleId,
+          ]);
+          const document: unknown = JSON.parse(await readFile(file, "utf8"));
+          const result = isRecord(document) && isRecord(document.result) ? document.result : {};
+          const launched = isRecord(result.process) ? result.process.processIdentifier : undefined;
+          return typeof launched === "number" ? launched : undefined;
+        });
       } else {
         const launched = await simctl("launch", "--terminate-running-process", udid, bundleId);
         const pid = /:\s*(\d+)\s*$/.exec(launched)?.[1];
         appPid = pid === undefined ? undefined : Number(pid);
       }
-      if (physical) appPid = undefined;
       left = false;
       await pause(2000);
     },
@@ -209,14 +220,28 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
       const root: unknown = Array.isArray(tree) ? tree[0] : undefined;
       const frame = isRecord(root) && isRecord(root.frame) ? root.frame : {};
       const label = isRecord(root) ? text(root.AXLabel) : "";
-      appPid ??= frontPid(tree);
-      left = frontPid(tree) !== appPid;
+      left = !isTarget(tree);
+      if (left) {
+        return {
+          png: Buffer.alloc(0),
+          size: { width: round(frame.width), height: round(frame.height) },
+          elements: [],
+          outsideApp: true,
+          notes: [
+            appPid === undefined
+              ? "Pioneer does not know the app's process yet. Relaunch the app."
+              : `The app is not in front: ${label || "another app or a system alert"} is. If relaunching does not help, a system alert is open that you cannot reach. List the affected flow as untested.`,
+          ],
+        };
+      }
       const png = await withDirectory(async (directory) => {
         const file = path.join(directory, "screen.png");
         if (physical) await axe("screenshot", "--output", file);
         else await simctl("io", udid, "screenshot", file);
         return await readFile(file);
       });
+      // The app can change while the screen is read, so check again before anything is kept.
+      left = !isTarget(await readTree());
       const size = { width: round(frame.width), height: round(frame.height) };
       if (size.width <= 0 || size.height <= 0) {
         throw new UiDriverError("UI_CRITIQUE_CAPTURE_FAILED", "AXe returned no screen size");
@@ -226,7 +251,7 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
         size,
         elements: left ? [] : parseIosTree(tree),
         outsideApp: left,
-        notes: left ? [`The app is no longer in front: ${label || "another app"} is.`] : [],
+        notes: left ? ["Another app came to the front during the capture."] : [],
       };
     },
     async tap(target, holdMs) {
@@ -297,20 +322,31 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
     },
     async record(action) {
       if (physical) throw unsupported("motion recording");
+      assertInApp();
       return await withDirectory(async (directory) => {
         const video = path.join(directory, "motion.mov");
         const recording = recordSimulator(udid, video, 5000);
         recording.catch(() => {});
-        await pause(1800);
-        await action();
+        try {
+          await pause(1800);
+          await action();
+        } finally {
+          // The recorder writes into this directory until it stops.
+          await recording.catch(() => {});
+        }
         await recording;
         return await framesFromVideo(video, run);
       });
     },
     async close() {
       const failed: string[] = [];
-      for (const [name, restore] of restores) await restore().catch(() => failed.push(name));
-      restores.clear();
+      for (const [name, restore] of restores) {
+        // A setting that fails stays listed, so closing again retries it.
+        await restore().then(
+          () => restores.delete(name),
+          () => failed.push(name),
+        );
+      }
       if (failed.length > 0) {
         throw new UiDriverError(
           "UI_CRITIQUE_RESTORE_FAILED",

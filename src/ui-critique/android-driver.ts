@@ -48,6 +48,17 @@ const SYSTEM_SURFACES = new Set([
   "com.android.photopicker",
   "com.google.android.photopicker",
 ]);
+/** Windows that surround an app and carry no other app's content. */
+const DECOR_WINDOWS = new Set([
+  "INPUT_METHOD",
+  "INPUT_METHOD_DIALOG",
+  "NAVIGATION_BAR",
+  "NAVIGATION_BAR_PANEL",
+  "POINTER",
+  "STATUS_BAR",
+  "VOLUME_OVERLAY",
+  "WALLPAPER",
+]);
 const ANIMATION_SCALES = [
   "animator_duration_scale",
   "transition_animation_scale",
@@ -171,9 +182,32 @@ export function parseAndroidHierarchy(xml: string, scale: number): readonly UiEl
   return elements;
 }
 
+export interface ForegroundState {
+  /** True only when the target is on screen and nothing else is. */
+  readonly inApp: boolean;
+  /** What else is on screen, when that is known. */
+  readonly other?: string;
+}
+
+/**
+ * Reads `dumpsys window visible`. Anything unexpected counts as outside the app, because the
+ * screenshot would go to a model provider.
+ */
+export function parseVisibleWindows(text: string, packageName: string): ForegroundState {
+  let found = false;
+  for (const block of text.split(/^ {2}Window #/m).slice(1)) {
+    if (/\bisVisible=false\b/.test(block)) continue;
+    const owner = /\bpackage=(\S+)/.exec(block)?.[1] ?? "an unknown app";
+    const type = /\bty=(\w+)/.exec(block)?.[1] ?? "";
+    if (DECOR_WINDOWS.has(type)) continue;
+    if (owner !== packageName && !SYSTEM_SURFACES.has(owner)) return { inApp: false, other: owner };
+    found = true;
+  }
+  return { inApp: found };
+}
+
 export interface AndroidLayout {
-  /** Package that owns the window people are interacting with. */
-  readonly front?: string;
+  readonly applicationWindows: number;
   readonly elements: readonly UiElement[];
   readonly keyboardTop?: number;
 }
@@ -201,10 +235,17 @@ function layoutDescendantNames(node: Record<string, unknown>): string[] {
 }
 
 /** Reads the JSON of `android layout`, which lists every window with its owner. */
-export function parseAndroidLayout(layout: unknown, scale: number): AndroidLayout {
+export function parseAndroidLayout(
+  layout: unknown,
+  scale: number,
+  packageName: string,
+): AndroidLayout {
   const windows = Array.isArray(layout) ? layout.filter(isRecord) : [];
-  const applications = windows.filter((window) => window.type === "APPLICATION");
-  const front = windows.find((window) => window.active === true) ?? applications[0];
+  const applications = windows.filter(
+    (window) =>
+      window.type === "APPLICATION" &&
+      (window.package === packageName || SYSTEM_SURFACES.has(String(window.package))),
+  );
   const keyboard = parseBounds(
     String(windows.find((window) => window.type === "INPUT_METHOD")?.bounds),
     scale,
@@ -245,7 +286,7 @@ export function parseAndroidLayout(layout: unknown, scale: number): AndroidLayou
   for (const window of applications) layoutChildren(window).forEach(visit);
   return {
     elements,
-    ...(front === undefined ? {} : { front: String(front.package) }),
+    applicationWindows: applications.length,
     ...(keyboard === undefined ? {} : { keyboardTop: keyboard.y }),
   };
 }
@@ -267,7 +308,7 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
   if (!/^[A-Za-z][\w]*(\.[A-Za-z][\w]*)+$/.test(packageName)) {
     throw new UiDriverError("UI_CRITIQUE_TARGET_INVALID", "Android package name is invalid");
   }
-  if (!/^[\w.:-]+$/.test(serial)) {
+  if (!/^\w[\w.:-]*$/.test(serial)) {
     throw new UiDriverError("UI_CRITIQUE_TARGET_INVALID", "Android device serial is invalid");
   }
   const emulator = serial.startsWith("emulator-");
@@ -306,7 +347,7 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
 
   /** The first change to a setting records how to undo it. */
   const restores = new Map<string, () => Promise<unknown>>();
-  let foreign: string | undefined;
+  let size = { width: 0, height: 0 };
 
   const changeSetting = async (namespace: string, name: string, value: string): Promise<void> => {
     const key = `${namespace}/${name}`;
@@ -320,12 +361,26 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
     }
     await shell("settings", "put", namespace, name, value);
   };
-  const assertInApp = (): void => {
-    if (foreign === undefined) return;
-    throw new UiDriverError(
-      "UI_CRITIQUE_APP_LEFT",
-      `${foreign} is in front. Go back or relaunch the app before you continue.`,
+  const foreground = async (): Promise<ForegroundState> =>
+    await shell("dumpsys", "window", "visible").then(
+      (text) => parseVisibleWindows(text, packageName),
+      () => ({ inApp: false }),
     );
+  /** Gives a transition time to finish before it reports that the app was left. */
+  const settledForeground = async (): Promise<ForegroundState> => {
+    const first = await foreground();
+    if (first.inApp) return first;
+    await pause(900);
+    return await foreground();
+  };
+  const appLeft = ({ other }: ForegroundState, consequence = ""): UiDriverError =>
+    new UiDriverError(
+      "UI_CRITIQUE_APP_LEFT",
+      `${other ?? "Something other than the app"} is on screen. ${consequence}Go back or relaunch the app before you continue.`,
+    );
+  const assertInApp = async (): Promise<void> => {
+    const state = await settledForeground();
+    if (!state.inApp) throw appLeft(state);
   };
   const pixels = (value: number): string => String(Math.max(0, Math.round(value * scale)));
 
@@ -337,9 +392,11 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
   const readLayout = async (): Promise<AndroidLayout | undefined> => {
     if (useCli) {
       const layout = await run("android", ["layout", `--device=${serial}`, "--no-idle"])
-        .then((output) => parseAndroidLayout(JSON.parse(output.toString("utf8")), scale))
+        .then((output) =>
+          parseAndroidLayout(JSON.parse(output.toString("utf8")), scale, packageName),
+        )
         .catch(() => undefined);
-      if (layout?.front !== undefined) return layout;
+      if (layout !== undefined && layout.applicationWindows > 0) return layout;
       await stopCliHelper();
     }
     // uiautomator refuses to dump while the window is animating.
@@ -350,11 +407,9 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
       const start = text.indexOf("<hierarchy");
       const end = text.lastIndexOf("</hierarchy>");
       if (start >= 0 && end > start) {
-        const xml = text.slice(start, end);
-        const front = /\bpackage="([^"]*)"/.exec(xml)?.[1];
         return {
-          elements: parseAndroidHierarchy(xml, scale),
-          ...(front === undefined ? {} : { front }),
+          applicationWindows: 1,
+          elements: parseAndroidHierarchy(text.slice(start, end), scale),
         };
       }
       // A helper left over from someone else's `android layout` also blocks the dump.
@@ -394,23 +449,34 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
       }
       await shell("am", "force-stop", packageName);
       await shell("am", "start", "-W", "-n", activity);
-      foreign = undefined;
       await pause(1200);
     },
     async capture() {
-      const layout = await readLayout();
-      const png = await device("exec-out", ["screencap", "-p"]);
+      const before = await settledForeground();
+      const layout = before.inApp ? await readLayout() : undefined;
+      const png = before.inApp ? await device("exec-out", ["screencap", "-p"]) : undefined;
+      // The app can change while the screen is read, so check again before anything is kept.
+      const state = before.inApp ? await foreground() : before;
+      if (!state.inApp || png === undefined) {
+        return {
+          png: Buffer.alloc(0),
+          size,
+          elements: [],
+          outsideApp: true,
+          notes: [
+            state.other === undefined
+              ? "Pioneer could not confirm that the app is in front."
+              : `The app is not alone on screen: ${state.other} is visible.`,
+          ],
+        };
+      }
       const { width, height } = decodePng(png);
-      const front = layout?.front;
-      foreign =
-        front === undefined || front === packageName || SYSTEM_SURFACES.has(front)
-          ? undefined
-          : front;
+      size = { width: Math.round(width / scale), height: Math.round(height / scale) };
       return {
         png,
-        size: { width: Math.round(width / scale), height: Math.round(height / scale) },
-        elements: foreign === undefined ? (layout?.elements ?? []) : [],
-        outsideApp: foreign !== undefined,
+        size,
+        elements: layout?.elements ?? [],
+        outsideApp: false,
         notes: [
           ...(layout === undefined
             ? ["The element list is unavailable because the screen kept animating."]
@@ -418,12 +484,11 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
           ...(layout?.keyboardTop === undefined
             ? []
             : [`The on-screen keyboard covers everything below y=${layout.keyboardTop}.`]),
-          ...(foreign === undefined ? [] : [`The app is no longer in front: ${foreign} is.`]),
         ],
       };
     },
     async tap(target, holdMs) {
-      assertInApp();
+      await assertInApp();
       const x = pixels(target.point.x);
       const y = pixels(target.point.y);
       await (holdMs === undefined
@@ -431,7 +496,7 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
         : shell("input", "swipe", x, y, x, y, String(holdMs)));
     },
     async type(text) {
-      assertInApp();
+      await assertInApp();
       if (!/^[\x20-\x7e]*$/.test(text)) {
         if (!useCli) {
           throw new UiDriverError(
@@ -453,7 +518,7 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
       await shell("input", "text", text.replaceAll(" ", "%s"));
     },
     async key(key) {
-      assertInApp();
+      await assertInApp();
       if (key === "shift+tab") {
         await shell("input", "keycombination", "59", "61");
         return;
@@ -472,7 +537,7 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
       );
     },
     async swipe(from, to, durationMs) {
-      assertInApp();
+      await assertInApp();
       await shell(
         "input",
         "swipe",
@@ -509,13 +574,14 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
       }
       if (environment.viewport !== undefined) {
         if (!restores.has("size")) {
-          const size = /Override size:\s*(\d+x\d+)/.exec(await shell("wm", "size"))?.[1];
-          restores.set("size", async () => shell("wm", "size", size ?? "reset"));
-          const override = /Override density:\s*(\d+)/.exec(await shell("wm", "density"))?.[1];
-          restores.set("density", async () => shell("wm", "density", override ?? "reset"));
+          const override = /Override size:\s*(\d+x\d+)/.exec(await shell("wm", "size"))?.[1];
+          restores.set("size", async () => shell("wm", "size", override ?? "reset"));
+          const dpi = /Override density:\s*(\d+)/.exec(await shell("wm", "density"))?.[1];
+          restores.set("density", async () => shell("wm", "density", dpi ?? "reset"));
         }
         if (environment.viewport === "default") {
           await restores.get("size")?.();
+          await restores.get("density")?.();
         } else {
           const [width, height] = VIEWPORT_DP[environment.viewport];
           await shell("wm", "size", `${pixels(width)}x${pixels(height)}`);
@@ -529,11 +595,34 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
       const remote = `/data/local/tmp/pioneer-critique-${process.pid}.mp4`;
       const directory = await mkdtemp(path.join(os.tmpdir(), "pioneer-android-"));
       try {
-        const recording = device("shell", ["screenrecord", "--time-limit", "4", remote], 15_000);
+        await assertInApp();
+        let left: ForegroundState | undefined;
+        let running = true;
+        const recording = device(
+          "shell",
+          ["screenrecord", "--time-limit", "4", remote],
+          15_000,
+        ).finally(() => {
+          running = false;
+        });
         recording.catch(() => {});
-        await pause(1200);
-        await action();
+        // Another app can appear and disappear within one recording.
+        const watching = (async () => {
+          while (running) {
+            const state = await foreground();
+            if (!state.inApp) left ??= state;
+            await pause(150);
+          }
+        })();
+        try {
+          await pause(1200);
+          await action();
+        } finally {
+          await recording.catch(() => {});
+          await watching;
+        }
         await recording;
+        if (left !== undefined) throw appLeft(left, "The recording was discarded. ");
         const video = path.join(directory, "motion.mp4");
         await run("adb", ["-s", serial, "pull", remote, video]);
         return await framesFromVideo(video, run);
@@ -545,9 +634,12 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
     async close() {
       const failed: string[] = [];
       for (const [name, restore] of [...restores].reverse()) {
-        await restore().catch(() => failed.push(name));
+        // A setting that fails stays listed, so closing again retries it.
+        await restore().then(
+          () => restores.delete(name),
+          () => failed.push(name),
+        );
       }
-      restores.clear();
       if (useCli) await stopCliHelper();
       if (failed.length > 0) {
         throw new UiDriverError(

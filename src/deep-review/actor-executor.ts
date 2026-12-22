@@ -367,6 +367,7 @@ export async function launchSandboxedToolActor(
               ...(request.maxRpcOutputBytes === undefined
                 ? {}
                 : { maxRpcOutputBytes: request.maxRpcOutputBytes }),
+              ...(request.signal === undefined ? {} : { signal: request.signal }),
               ...(request.workLog === undefined ? {} : { workLog: request.workLog }),
             },
           ),

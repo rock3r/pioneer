@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { isRecord } from "../deep-review/validate.js";
@@ -8,6 +8,7 @@ import {
   type Point,
   pause,
   runCommand,
+  settledWithin,
   type UiDriver,
   UiDriverError,
   type UiElement,
@@ -105,7 +106,10 @@ export async function createSpectreDriver(options: SpectreDriverOptions): Promis
 
   const attach = async (pid: number): Promise<void> => {
     const attached = await spectre("attach", String(pid), "--json");
-    session = String(attached.sessionId ?? "");
+    if (typeof attached.sessionId !== "string" || !/^\w[\w.:-]*$/.test(attached.sessionId)) {
+      throw new UiDriverError("UI_CRITIQUE_TOOL_FAILED", "Spectre returned no session");
+    }
+    session = attached.sessionId;
     const info = isRecord(attached.sessionInfo) ? attached.sessionInfo : {};
     if (info.driverKind !== "synthetic" && options.allowRealInput !== true) {
       await detach();
@@ -124,8 +128,11 @@ export async function createSpectreDriver(options: SpectreDriverOptions): Promis
   const stopOwned = async (): Promise<void> => {
     const child = owned;
     owned = undefined;
-    if (child?.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    if (child?.pid === undefined) return;
+    const ended = child.exitCode !== null || child.signalCode !== null;
+    const exited = ended
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => child.once("exit", () => resolve()));
     const signal = (name: NodeJS.Signals): void => {
       try {
         if (process.platform === "win32") child.kill(name);
@@ -134,9 +141,18 @@ export async function createSpectreDriver(options: SpectreDriverOptions): Promis
         // The process group already ended.
       }
     };
+    // A launcher can exit and leave the app running in its process group.
     signal("SIGTERM");
-    await Promise.race([exited, pause(3000)]);
+    if (ended) await pause(500);
+    else await settledWithin(exited, 3000);
     signal("SIGKILL");
+  };
+  const ownFile = async (value: unknown): Promise<Buffer> => {
+    const file = typeof value === "string" ? await realpath(value).catch(() => "") : "";
+    if (!file.startsWith(`${await realpath(directory)}${path.sep}`)) {
+      throw new UiDriverError("UI_CRITIQUE_CAPTURE_FAILED", "Spectre returned no usable capture");
+    }
+    return await readFile(file);
   };
   const visibleWindows = async (): Promise<readonly Record<string, unknown>[]> =>
     records((await spectre("windows", session, "--json")).windows);
@@ -155,7 +171,7 @@ export async function createSpectreDriver(options: SpectreDriverOptions): Promis
     let last = "no window appeared";
     while (Date.now() < deadline && !failed && child.exitCode === null && child.pid) {
       try {
-        await attach(child.pid);
+        if (!session) await attach(child.pid);
         if ((await visibleWindows()).length > 0) return;
       } catch (error) {
         if (error instanceof Error && error.message.includes("UI_CRITIQUE_REAL_INPUT")) throw error;
@@ -225,8 +241,8 @@ export async function createSpectreDriver(options: SpectreDriverOptions): Promis
         directory,
         "--json",
       );
-      const png = await readFile(String(result.screenshotPng));
-      const document: unknown = JSON.parse(await readFile(String(result.captureJson), "utf8"));
+      const png = await ownFile(result.screenshotPng);
+      const document: unknown = JSON.parse((await ownFile(result.captureJson)).toString("utf8"));
       const frame = isRecord(document) && isRecord(document.window) ? document.window : {};
       const bounds = isRecord(frame.boundsScreen) ? frame.boundsScreen : {};
       origin = { x: number(bounds.x), y: number(bounds.y) };
@@ -296,13 +312,16 @@ export async function createSpectreDriver(options: SpectreDriverOptions): Promis
         video,
         "--json",
       );
+      const stop = async (): Promise<unknown> => await spectre("record", "stop", session, "--json");
       try {
         await pause(300);
         await action();
         await pause(1500);
-      } finally {
-        await spectre("record", "stop", session, "--json");
+      } catch (error) {
+        await stop().catch(() => {});
+        throw error;
       }
+      await stop();
       return await framesFromVideo(video, run);
     },
     close,

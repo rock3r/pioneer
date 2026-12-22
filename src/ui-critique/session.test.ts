@@ -121,6 +121,15 @@ describe("critique session", () => {
     expect(await readdir(evidenceDir)).toEqual([]);
   });
 
+  it("does not record while another app is in front", async () => {
+    const { calls, driver } = fakeDriver({ outsideApp: true, notes: ["com.bank is in front"] });
+    const { session: subject } = await session(driver);
+    await subject.call("look", {});
+    const reply = await subject.call("go_back", { record: true });
+    expect(reply.isError).toBe(true);
+    expect(calls.filter(([name]) => name === "back")).toHaveLength(0);
+  });
+
   it("measures motion on request", async () => {
     const { driver } = fakeDriver();
     const { session: subject } = await session(driver);

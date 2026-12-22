@@ -198,6 +198,45 @@ describe("runUiCritique", () => {
     expect(result.recheck).toEqual([expect.objectContaining({ issueId: "abc123-01" })]);
   });
 
+  it("keeps an accepted decision when the model fails afterwards", async () => {
+    const play = actor();
+    const result = await runUiCritique({
+      ...(await request()),
+      source: source().value,
+      actor: async (call) => {
+        await play(call);
+        throw new Error("[REVIEW_ASSISTANT_FAILED] quota");
+      },
+    });
+    expect(result.status).toBe("complete");
+    expect(result.warnings.join(" ")).toContain("quota");
+  });
+
+  it("does not start another seat on a device it could not restore", async () => {
+    const { value } = source();
+    let opened = 0;
+    const result = await runUiCritique({
+      ...(await request()),
+      actor: actor(),
+      source: {
+        ...value,
+        open: async () => {
+          opened += 1;
+          const driver = await value.open();
+          return {
+            ...driver,
+            close: async () => {
+              throw new Error("[UI_CRITIQUE_RESTORE_FAILED] font_scale");
+            },
+          };
+        },
+      },
+    });
+    expect(opened).toBe(1);
+    expect(result.status).toBe("incomplete");
+    expect(result.warnings.join(" ")).toContain("font_scale");
+  }, 20_000);
+
   it("stops and releases the app when cancelled", async () => {
     const { state, value } = source();
     const controller = new AbortController();

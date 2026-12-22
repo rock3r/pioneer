@@ -22,7 +22,7 @@ small{color:#aaa}#box{width:80px;height:80px;background:red;transition:transform
 <h1>Hello</h1><small>Faint text</small>
 <button onclick="document.querySelector('h1').textContent='Pressed'">Press me</button>
 <button id=m onclick="document.querySelector('#box').classList.toggle('on')">Move</button><div id=box></div>
-<input aria-label="Name"><input type=password aria-label=Secret value=hunter2><a href="https://example.com/">Leave</a>
+<input aria-label="Name"><input type=password aria-label=Secret value=hunter2><div id=s></div><script>document.querySelector("#s").attachShadow({mode:"open"}).innerHTML="<input type=password aria-label=Shadow value=hunter2>"</script><a href="https://example.com/">Leave</a>
 <p style="margin-top:1500px">Far below</p>`;
 
 describe.skipIf(chrome === undefined)("web driver", () => {
@@ -63,6 +63,7 @@ describe.skipIf(chrome === undefined)("web driver", () => {
     const faint = capture.elements.find((entry) => entry.name === "Faint text");
     expect(faint?.style).toMatch(/contrast 2\.3:1/);
     expect(JSON.stringify(capture.elements)).not.toContain("hunter2");
+    expect(capture.elements.some((entry) => entry.name === "Shadow")).toBe(true);
     expect(capture.elements.some((entry) => entry.name === "Far below")).toBe(false);
   }, 20_000);
 

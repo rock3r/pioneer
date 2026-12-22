@@ -60,6 +60,7 @@ export interface CritiqueSessionOptions {
 
 /** Tried in order until the image fits, so photographic screens do not drain the budget. */
 const LONG_EDGES = [1280, 960, 720] as const;
+const MOTION_EDGES = [2600, 1800, 1280] as const;
 const PREFERRED_IMAGE_BYTES = 450 * 1024;
 const MAXIMUM_ELEMENTS = 160;
 const MAXIMUM_TEXT_BYTES = 24 * 1024;
@@ -227,6 +228,9 @@ export class CritiqueSession {
     if (!this.options.driver.capabilities.motion) {
       throw new Error("This target cannot record motion. Repeat the action without record.");
     }
+    if (this.capture?.outsideApp === true) {
+      throw new Error("Another app is on screen. Repeat the action without record.");
+    }
     const motion = analyzeMotion(await this.options.driver.record(action));
     if (!motion.changed) {
       const seen = await this.look();
@@ -268,7 +272,7 @@ export class CritiqueSession {
 
   private describe(capture: UiCapture): ToolResult {
     return {
-      text: `${capture.notes.join("\n")}\nThe screenshot is withheld because it shows another app.`,
+      text: `${capture.notes.join("\n")}\nThe screenshot is withheld because it may show another app.`,
       isError: false,
     };
   }
@@ -333,7 +337,7 @@ export class CritiqueSession {
     caption: string,
   ): Promise<ToolResult> {
     let png: Buffer = Buffer.alloc(0);
-    for (const edge of kind === "motion" ? [Number.POSITIVE_INFINITY] : LONG_EDGES) {
+    for (const edge of kind === "motion" ? MOTION_EDGES : LONG_EDGES) {
       png = encodePng(fitImage(image, edge));
       if (png.length <= PREFERRED_IMAGE_BYTES) break;
     }
@@ -398,6 +402,9 @@ export class CritiqueSession {
     if (args.text_scale !== undefined && scale === undefined) {
       throw new Error("text_scale must be 1, 1.3 or 2");
     }
+    if (args.reduced_motion !== undefined && typeof args.reduced_motion !== "boolean") {
+      throw new Error("reduced_motion must be true or false");
+    }
     const environment: UiEnvironment = {
       ...(args.appearance === undefined
         ? {}
@@ -406,7 +413,7 @@ export class CritiqueSession {
       ...(args.viewport === undefined
         ? {}
         : { viewport: oneOf(args.viewport, [...VIEWPORTS, "default"], "viewport") }),
-      ...(args.reduced_motion === undefined ? {} : { reducedMotion: args.reduced_motion === true }),
+      ...(args.reduced_motion === undefined ? {} : { reducedMotion: args.reduced_motion }),
     };
     if (Object.keys(environment).length === 0) throw new Error("Name at least one setting");
     await this.options.driver.configure(environment);

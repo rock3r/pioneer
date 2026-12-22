@@ -1,9 +1,10 @@
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { CliUsageError } from "../diagnostics.js";
 import { reviewWorkLogDirectory } from "../review/work-log.js";
 import { assertNativeSandboxReady } from "../sandbox/platform-readiness.js";
-import { assertStableProspectiveDirectory, createStableDirectory } from "../stable-directory.js";
+import { createStableDirectory } from "../stable-directory.js";
 import { isThinkingLevel, type ThinkingLevel } from "../thinking-level.js";
 import { createPiCritiqueActor } from "./actor.js";
 import { parsePreviousCritique } from "./contract.js";
@@ -172,14 +173,19 @@ const MAXIMUM_TEXT = 256 * 1024;
 const MAXIMUM_IMAGE = 2 * 1024 * 1024;
 
 async function readBounded(file: string, maximum: number): Promise<Buffer> {
-  const details = await stat(file).catch(() => undefined);
-  if (details === undefined || !details.isFile()) {
-    throw new Error(`[UI_CRITIQUE_MATERIAL_INVALID] ${file} is not a readable file`);
+  const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => undefined);
+  try {
+    const details = await handle?.stat();
+    if (handle === undefined || details?.isFile() !== true) {
+      throw new Error(`[UI_CRITIQUE_MATERIAL_INVALID] ${file} is not a readable file`);
+    }
+    if (details.size > maximum) {
+      throw new Error(`[UI_CRITIQUE_MATERIAL_INVALID] ${file} is larger than ${maximum} bytes`);
+    }
+    return await handle.readFile();
+  } finally {
+    await handle?.close();
   }
-  if (details.size > maximum) {
-    throw new Error(`[UI_CRITIQUE_MATERIAL_INVALID] ${file} is larger than ${maximum} bytes`);
-  }
-  return await readFile(file);
 }
 
 export async function loadMaterials(
@@ -188,9 +194,14 @@ export async function loadMaterials(
 ): Promise<ReadonlyMap<string, Material>> {
   const materials = new Map<string, Material>();
   if (project !== undefined) {
+    const root = await realpath(project);
     for (const name of PROJECT_DOCUMENTS) {
-      const file = path.join(project, name);
-      if ((await stat(file).catch(() => undefined))?.isFile() !== true) continue;
+      const file = await realpath(path.join(root, name)).catch(() => undefined);
+      if (file === undefined) continue;
+      // A checkout is not trusted to point at the operator's other files.
+      if (!file.startsWith(`${root}${path.sep}`)) {
+        throw new Error(`[UI_CRITIQUE_MATERIAL_INVALID] ${name} links outside the project`);
+      }
       const data = await readBounded(file, MAXIMUM_TEXT);
       materials.set(name, { kind: "text", text: data.toString("utf8") });
     }
@@ -229,18 +240,9 @@ async function outputDirectory(requested: string | undefined): Promise<string> {
     requested === undefined
       ? path.join(path.dirname(reviewWorkLogDirectory()), "ui-critiques")
       : path.dirname(path.resolve(requested));
-  if (requested === undefined) {
-    await createStableDirectory(parent, process.platform, "UI critique output");
-  } else {
-    await mkdir(parent, { recursive: true });
-    await assertStableProspectiveDirectory(
-      path.resolve(requested),
-      process.platform,
-      "UI critique output",
-    );
-  }
+  await createStableDirectory(parent, process.platform, "UI critique output");
   const directory = requested === undefined ? path.join(parent, stamp) : path.resolve(requested);
-  if ((await stat(directory).catch(() => undefined)) !== undefined) {
+  if ((await lstat(directory).catch(() => undefined)) !== undefined) {
     throw new Error(`[UI_CRITIQUE_OUTPUT_EXISTS] ${directory} already exists`);
   }
   return directory;
@@ -281,8 +283,9 @@ export async function runUiCritiqueCli(args: readonly string[]): Promise<number>
 
   const controller = new AbortController();
   const stop = (): void => controller.abort();
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  // These stay in place until the app and device are released, so a second Ctrl-C cannot skip that.
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const signal of signals) process.on(signal, stop);
   try {
     const result = await runUiCritique({
       source,
@@ -326,7 +329,6 @@ export async function runUiCritiqueCli(args: readonly string[]): Promise<number>
     );
     return critiqueExitCode(result);
   } finally {
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
+    for (const signal of signals) process.off(signal, stop);
   }
 }

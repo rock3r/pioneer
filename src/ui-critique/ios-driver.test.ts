@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import type { CommandRunner } from "./driver.js";
 import { createIosDriver, parseIosTree } from "./ios-driver.js";
@@ -39,6 +40,32 @@ describe("iOS driver", () => {
       },
     ]);
   });
+
+  it("withholds the screen until the launched process is in front", async () => {
+    let front: number | undefined = 7;
+    const run: CommandRunner = async (_executable, args) => {
+      if (args.includes("list"))
+        return Buffer.from(
+          JSON.stringify({ devices: { r: [{ udid: "U", name: "iPhone", state: "Booted" }] } }),
+        );
+      if (args.includes("launch")) return Buffer.from("app.test: 42\n");
+      if (args[0] === "describe-ui")
+        return Buffer.from(JSON.stringify([{ ...TREE[0], ...(front ? { pid: front } : {}) }]));
+      if (args.includes("screenshot")) await writeFile(String(args.at(-1)), "png");
+      return Buffer.from("");
+    };
+    const driver = await createIosDriver({ udid: "U", bundleId: "app.test", run });
+    // Before a launch there is no process to trust.
+    expect((await driver.capture()).outsideApp).toBe(true);
+    await driver.launch();
+    expect((await driver.capture()).outsideApp).toBe(true);
+    front = undefined;
+    expect((await driver.capture()).outsideApp).toBe(true);
+    front = 42;
+    const capture = await driver.capture();
+    expect(capture.outsideApp).toBe(false);
+    expect(capture.elements).toHaveLength(1);
+  }, 30_000);
 
   it("restores appearance and text size", async () => {
     const calls: string[] = [];

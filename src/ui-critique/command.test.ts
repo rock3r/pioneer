@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { registerManagedTempPaths } from "../../test/support/temp-dir.js";
@@ -63,6 +63,17 @@ describe("materials", () => {
     const secret = path.join(root, ".env");
     await writeFile(secret, "KEY=1");
     await expect(loadMaterials(root, [secret])).rejects.toThrow(/UI_CRITIQUE_MATERIAL_INVALID/);
+  });
+});
+
+describe("project documents", () => {
+  it("does not follow a link out of the project", async () => {
+    const root = await createTempDir("ui-critique-links-");
+    const project = path.join(root, "project");
+    await mkdir(project);
+    await writeFile(path.join(root, "secret"), "key");
+    await symlink(path.join(root, "secret"), path.join(project, "DESIGN.md"));
+    await expect(loadMaterials(project, [])).rejects.toThrow(/outside the project/);
   });
 });
 

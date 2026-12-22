@@ -50,7 +50,9 @@ To support another kind of target, implement `UiDriver` and add it to `target.ts
 | Motion recording | Yes | Yes | Simulator | Yes |
 | Seats at once | 3 | 1 | 1 | 1 |
 
-Android and iOS drivers record each setting before they change it and restore it when the seat ends. They relaunch the app between seats and keep its data, so one seat can see what another created. A killed controller cannot restore settings.
+Android and iOS drivers record each setting before they change it and restore it when the seat ends. They relaunch the app between seats and keep its data, so one seat can see what another created. If a setting cannot be restored, Pioneer retries, then stops using that device for the rest of the run. A controller that is killed outright cannot restore settings.
+
+Reviewers cannot answer iOS permission alerts, because iOS attributes them to the system and not to the app. Grant what the app needs first, for example with `xcrun simctl privacy booted grant location com.example.App`.
 
 When Google's [`android` CLI](https://developer.android.com/tools/agents/android-cli) is on `PATH`, Pioneer reads the screen with `android layout`. It names the owner of every window, works while the screen animates and separates the keyboard from the app. It also types text outside ASCII, which replaces the field's content. The CLI installs a small helper app, `com.android.cli.interact.instrumentation`, on the device and leaves it there. Only one UI automation client can run at a time, so Pioneer stops the helper before it falls back to `uiautomator` and when a seat ends. Screenshots, taps by coordinate, settings and recording use `adb`, because CLI screenshots are slower, and its `input` command targets elements by selector and cannot tap a coordinate or change settings.
 

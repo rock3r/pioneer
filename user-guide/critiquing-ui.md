@@ -19,7 +19,7 @@ Check what Pioneer can see:
 pioneer ui-critique targets
 ```
 
-To use a physical phone, add its serial or UDID: `android:com.example.app@SERIAL`. Leave the phone alone during the run.
+To use a physical phone, add its serial or UDID: `android:com.example.app@SERIAL`. Leave the phone alone during the run. Before an iOS run, grant the permissions the app asks for, because reviewers cannot answer those alerts.
 
 ## Run a critique
 

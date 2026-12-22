@@ -1,11 +1,9 @@
 export function boundedText(text: string, maxBytes: number): string {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length <= maxBytes) return text;
   const suffix = "…[truncated]";
-  const suffixBytes = Buffer.byteLength(suffix, "utf8");
-  const contentLimit = Math.max(0, maxBytes - suffixBytes);
-  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
-  let end = text.length;
-  while (end > 0 && Buffer.byteLength(text.slice(0, end), "utf8") > contentLimit) {
-    end -= 1;
-  }
-  return `${text.slice(0, end)}${suffix}`;
+  let end = Math.max(0, maxBytes - Buffer.byteLength(suffix, "utf8"));
+  // Step back to the start of a character that the limit would split.
+  while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+  return `${bytes.toString("utf8", 0, end)}${suffix}`;
 }

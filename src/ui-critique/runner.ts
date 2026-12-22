@@ -13,7 +13,7 @@ import {
   RESULT_SCHEMA_VERSION,
   type Scores,
 } from "./contract.js";
-import type { UiDriver, UiDriverSource } from "./driver.js";
+import { pause, type UiDriver, type UiDriverSource } from "./driver.js";
 import { guidelineIds, platformGuide } from "./guidelines.js";
 import { PERSONAS, type Persona } from "./personas.js";
 import {
@@ -77,6 +77,20 @@ function errorText(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).slice(0, 600);
 }
 
+/** Closes a driver, trying again when a device setting could not be restored. */
+async function closeDriver(driver: UiDriver): Promise<string | undefined> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await driver.close();
+      return undefined;
+    } catch (failure) {
+      const text = errorText(failure);
+      if (attempt === 3 || !text.includes("UI_CRITIQUE_RESTORE_FAILED")) return text;
+      await pause(2000);
+    }
+  }
+}
+
 export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCritiqueResult> {
   const personas = request.panel.map((id) => {
     const persona = PERSONAS.find((entry) => entry.id === id);
@@ -97,6 +111,8 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
   const warnings: string[] = [];
   const previous = request.previous ?? [];
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  /** Set once a device keeps settings that would distort every later seat. */
+  let unrestored: string | undefined;
   let description = "";
   let platform: UiDriver["platform"] = "web";
 
@@ -117,6 +133,9 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
     let error: string | undefined;
     let driver: UiDriver | undefined;
     try {
+      if (unrestored !== undefined) {
+        throw new Error(`The device could not be restored after an earlier seat: ${unrestored}`);
+      }
       driver = await request.source.open();
       platform = driver.platform;
       description = driver.description;
@@ -155,13 +174,16 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
       if (accepted === undefined) error = "The model ended its turn without submitting";
     } catch (failure) {
       error = errorText(failure);
-      // The submission was already validated, so a late stop does not invalidate it.
-      if (accepted !== undefined && /REVIEW_(TIMEOUT|REPORT_MISSING)/.test(error)) {
+      // The submission was already validated, so a later failure does not invalidate it unless the
+      // sandbox itself is in doubt.
+      if (accepted !== undefined && !/CONTAINMENT|INTEGRITY/.test(error)) {
         warnings.push(`${seat.id} submitted, then ended abnormally: ${error}`);
         error = undefined;
       }
     } finally {
-      await driver?.close().catch((failure: unknown) => warnings.push(errorText(failure)));
+      const failure = driver === undefined ? undefined : await closeDriver(driver);
+      if (failure !== undefined) warnings.push(failure);
+      if (failure?.includes("UI_CRITIQUE_RESTORE_FAILED")) unrestored = failure;
     }
     for (const [id, entry] of session?.evidence ?? []) evidence.set(id, entry);
     if (request.signal?.aborted) throw cancelled();

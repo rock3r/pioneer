@@ -474,6 +474,8 @@ export interface RunReviewRpcOptions {
   readonly startupFailureGraceMs?: number;
   readonly maxRpcOutputBytes?: number;
   readonly forbidTools?: boolean;
+  /** Terminates the actor when aborted. */
+  readonly signal?: AbortSignal;
   /** Receives each distinct controller-validated actor warning, such as a denied subprocess. */
   readonly onActorWarning?: (warning: string) => void;
   /** Staged extension packages; warnings and stderr summaries name only these. */
@@ -1126,6 +1128,7 @@ export async function runReviewRpc(
   options: RunReviewRpcOptions = {},
 ): Promise<string> {
   const maxRpcOutputBytes = validateRpcOutputBytes(options.maxRpcOutputBytes);
+  options.signal?.throwIfAborted();
   return await new Promise((resolve, reject) => {
     const child = spawn(argv[0], argv.slice(1), {
       cwd,
@@ -1247,6 +1250,7 @@ export async function runReviewRpc(
       if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
       if (onSigint !== undefined) process.off("SIGINT", onSigint);
       if (onSigterm !== undefined) process.off("SIGTERM", onSigterm);
+      options.signal?.removeEventListener("abort", onAbort);
       if (finalError) reject(finalError);
       else resolve(report.trim());
     };
@@ -1257,6 +1261,9 @@ export async function runReviewRpc(
         ...workLogDiagnosticSummary(error.message),
       });
       stopProcess(child);
+    };
+    const onAbort = (): void => {
+      if (!childExited) terminate(new Error("Pi review was cancelled"));
     };
     const schedulePipeCloseFallback = (): void => {
       if (!shouldSchedulePipeCloseFallback(settled, pipeCloseTimer !== undefined)) return;
@@ -1273,6 +1280,7 @@ export async function runReviewRpc(
     onSigterm = () => {
       if (!childExited) terminate(new Error("Pi review interrupted by SIGTERM"));
     };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
     process.once("SIGINT", onSigint);
     process.once("SIGTERM", onSigterm);
     recordWorkLog("pi_process_started", {

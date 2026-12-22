@@ -20,6 +20,8 @@ async function readBody(request: IncomingMessage): Promise<string | undefined> {
   for await (const chunk of request as AsyncIterable<Buffer>) {
     bytes += chunk.length;
     if (bytes <= MAXIMUM_REQUEST_BYTES) chunks.push(chunk);
+    // Drain a slightly large body so the caller can read the refusal, and cut off an endless one.
+    if (bytes > 8 * MAXIMUM_REQUEST_BYTES) request.destroy();
   }
   return bytes > MAXIMUM_REQUEST_BYTES ? undefined : Buffer.concat(chunks).toString("utf8");
 }
@@ -44,9 +46,9 @@ export async function startToolGateway(
     try {
       const supplied = Buffer.from(request.headers.authorization ?? "");
       const authorized = supplied.length === expected.length && timingSafeEqual(supplied, expected);
-      const body = await readBody(request);
       if (!authorized) return reply(401, {});
       if (request.method !== "POST" || request.url !== "/call") return reply(404, {});
+      const body = await readBody(request);
       if (body === undefined) return reply(413, {});
       let message: unknown;
       try {
@@ -72,12 +74,21 @@ export async function startToolGateway(
       if (!response.headersSent) reply(500, {});
     }
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
+  const listen = async (): Promise<number> => {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
+    return (server.address() as AddressInfo).port;
+  };
+  let port = await listen();
+  // The Linux sandbox reserves this port for its proxy relay.
+  while (port === 3128) {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    port = await listen();
+  }
   return {
-    port: (server.address() as AddressInfo).port,
+    port,
     token,
     blindModel: () => blind,
     close: async () => {

@@ -3,6 +3,7 @@ import {
   createAndroidDriver,
   parseAndroidHierarchy,
   parseAndroidLayout,
+  parseVisibleWindows,
   quoteDeviceArgument,
 } from "./android-driver.js";
 import type { CommandRunner } from "./driver.js";
@@ -10,7 +11,11 @@ import { encodePng } from "./png.js";
 
 const XML = `<?xml version='1.0'?><hierarchy rotation="0"><node text="" class="android.widget.FrameLayout" package="app.test" content-desc="" clickable="false" enabled="true" bounds="[0,0][1080,2400]"><node text="" class="android.view.View" package="app.test" content-desc="" clickable="true" enabled="true" selected="true" bounds="[42,84][168,210]"><node text="Save &amp; close" class="android.widget.TextView" package="app.test" content-desc="" clickable="false" enabled="true" bounds="[50,90][160,200]" /></node><node text="secret" class="android.widget.EditText" package="app.test" content-desc="Password" clickable="true" enabled="true" password="true" bounds="[42,300][500,426]" /></node></hierarchy>`;
 
-function fakeDevice(options: { failDensityRestore?: boolean } = {}) {
+const visibleWindow = (owner: string, type = "BASE_APPLICATION"): string =>
+  `  Window #0 Window{1 u0 ${owner}/Main}:\n    mOwnerUid=1 showForAllUsers=false package=${owner} appop=NONE\n    mAttrs={(0,0)(fillxfill) ty=${type} fmt=OPAQUE\n    isVisible=true\n`;
+const STATUS_BAR = visibleWindow("com.android.systemui", "STATUS_BAR");
+
+function fakeDevice(options: { failDensityRestore?: boolean; windows?: () => string } = {}) {
   const calls: string[][] = [];
   const png = encodePng({ width: 108, height: 240, data: Buffer.alloc(108 * 240 * 4) });
   const run: CommandRunner = async (_executable, args) => {
@@ -20,6 +25,8 @@ function fakeDevice(options: { failDensityRestore?: boolean } = {}) {
       return Buffer.from("Physical size: 1080x2400\n");
     if (command.startsWith("wm density") && args.length === 5)
       return Buffer.from("Physical density: 420\n");
+    if (command === "dumpsys window visible")
+      return Buffer.from(STATUS_BAR + (options.windows?.() ?? visibleWindow("app.test")));
     if (command.includes("uiautomator")) return Buffer.from(XML);
     if (command.includes("screencap")) return png;
     if (command.includes("resolve-activity")) return Buffer.from("x\napp.test/.Main\n");
@@ -77,20 +84,79 @@ describe("Android driver", () => {
   });
 
   it("refuses input after the app loses the foreground", async () => {
-    const { run } = fakeDevice();
-    const other: CommandRunner = async (executable, args, options) =>
-      args.join(" ").includes("uiautomator")
-        ? Buffer.from(XML.replaceAll("app.test", "com.bank"))
-        : await run(executable, args, options);
+    const { run } = fakeDevice({ windows: () => visibleWindow("com.bank") });
     const driver = await createAndroidDriver({
       serial: "emulator-1",
       packageName: "app.test",
-      run: other,
+      run,
     });
     const capture = await driver.capture();
+    expect(capture.outsideApp).toBe(true);
+    expect(capture.elements).toEqual([]);
     expect(capture.notes.join(" ")).toContain("com.bank");
     await expect(driver.tap({ point: { x: 1, y: 1 } })).rejects.toThrow(/UI_CRITIQUE_APP_LEFT/);
+    await expect(driver.record(async () => await driver.back())).rejects.toThrow(
+      /UI_CRITIQUE_APP_LEFT/,
+    );
+  }, 15_000);
+
+  it.each([
+    ["nothing is known about the screen", ""],
+    ["another app shares the screen", visibleWindow("app.test") + visibleWindow("com.bank")],
+    [
+      "the notification shade is open",
+      visibleWindow("app.test") + visibleWindow("com.android.systemui", "NOTIFICATION_SHADE"),
+    ],
+  ])(
+    "withholds the screen when %s",
+    async (_name, windows) => {
+      const { run } = fakeDevice({ windows: () => windows });
+      const driver = await createAndroidDriver({
+        serial: "emulator-1",
+        packageName: "app.test",
+        run,
+      });
+      expect((await driver.capture()).outsideApp).toBe(true);
+    },
+    15_000,
+  );
+
+  it("withholds a screenshot when the app changes while it is taken", async () => {
+    let front = "app.test";
+    const { run } = fakeDevice({ windows: () => visibleWindow(front) });
+    const switching: CommandRunner = async (executable, args, options) => {
+      const output = await run(executable, args, options);
+      if (args.includes("screencap")) front = "com.bank";
+      return output;
+    };
+    const driver = await createAndroidDriver({
+      serial: "emulator-1",
+      packageName: "app.test",
+      run: switching,
+    });
+    expect((await driver.capture()).outsideApp).toBe(true);
+  }, 15_000);
+
+  it("allows system surfaces that belong to the app's flow", () => {
+    const text = visibleWindow("app.test") + visibleWindow("com.android.permissioncontroller");
+    expect(parseVisibleWindows(text, "app.test")).toEqual({ inApp: true });
   });
+
+  it("keeps a setting it could not restore for the next attempt", async () => {
+    const options = { failDensityRestore: true };
+    const { calls, run } = fakeDevice(options);
+    const driver = await createAndroidDriver({
+      serial: "emulator-1",
+      packageName: "app.test",
+      run,
+    });
+    await driver.configure({ viewport: "expanded" });
+    await expect(driver.close()).rejects.toThrow(/density/);
+    options.failDensityRestore = false;
+    calls.length = 0;
+    await driver.close();
+    expect(calls.map((args) => args.slice(3).join(" "))).toContain("wm density reset");
+  }, 15_000);
 });
 
 const window = (extra: object) => ({
@@ -144,9 +210,13 @@ const LAYOUT = [
 ];
 
 describe("android CLI layout", () => {
-  it("reads the app's windows and leaves out the keyboard, status bar and passwords", () => {
-    const layout = parseAndroidLayout(LAYOUT, 2.625);
-    expect(layout.front).toBe("app.test");
+  it("reads the app's windows and leaves out other windows and passwords", () => {
+    const other = window({
+      package: "com.bank",
+      active: undefined,
+      content: [{ class: "android.widget.TextView", text: "Balance", bounds: "[0,0][99,99]" }],
+    });
+    const layout = parseAndroidLayout([...LAYOUT, other], 2.625, "app.test");
     expect(layout.elements.map(({ name, states }) => [name, states])).toEqual([
       ["Save", ["selected"]],
       ["Save", []],
@@ -155,11 +225,6 @@ describe("android CLI layout", () => {
     ]);
     expect(layout.elements[0]?.bounds).toEqual({ x: 16, y: 32, width: 48, height: 48 });
     expect(layout.keyboardTop).toBe(600);
-  });
-
-  it("reports the notification shade as outside the app", () => {
-    const shade = [window({ package: "com.android.systemui", type: "SYSTEM" })];
-    expect(parseAndroidLayout(shade, 1).front).toBe("com.android.systemui");
   });
 });
 
