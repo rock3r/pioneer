@@ -328,6 +328,7 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
       await assertInApp();
       return await withDirectory(async (directory) => {
         const video = path.join(directory, "motion.mov");
+        const stop = new AbortController();
         let running = true;
         let appLeft = false;
         let begin = (): void => {};
@@ -337,8 +338,8 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
         const recording = (options.recordVideo ?? recordSimulator)(
           udid,
           video,
-          4000,
           begin,
+          stop.signal,
         ).finally(() => {
           running = false;
           begin();
@@ -356,7 +357,9 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
           await started;
           await pause(300);
           await action();
+          await pause(2000);
         } finally {
+          stop.abort();
           // The recorder writes into this directory until it stops.
           await recording.catch(() => {});
           await watching;
@@ -391,12 +394,12 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
   return driver;
 }
 
-/** Records for a duration that starts once simctl has written its first frame. */
+/** Records until `stop` aborts. `onStart` runs once simctl has written its first frame. */
 async function recordSimulator(
   udid: string,
   file: string,
-  durationMs: number,
   onStart: () => void,
+  stop: AbortSignal,
 ): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
@@ -404,18 +407,23 @@ async function recordSimulator(
       ["simctl", "io", udid, "recordVideo", "--codec=h264", "--force", file],
       { shell: false, stdio: ["ignore", "ignore", "pipe"] },
     );
-    let stop: NodeJS.Timeout | undefined;
-    const abandon = setTimeout(() => child.kill("SIGKILL"), durationMs + 30_000);
+    const abandon = setTimeout(() => child.kill("SIGKILL"), 60_000);
+    // simctl finalizes the file on SIGINT.
+    const end = (): void => {
+      child.kill("SIGINT");
+    };
+    stop.addEventListener("abort", end, { once: true });
     let output = "";
+    let started = false;
     child.stderr.on("data", (chunk: Buffer) => {
       output = (output + chunk.toString("utf8")).slice(-2000);
-      if (stop !== undefined || !output.includes("Recording started")) return;
-      stop = setTimeout(() => child.kill("SIGINT"), durationMs);
+      if (started || !output.includes("Recording started")) return;
+      started = true;
       onStart();
     });
     const finish = (): void => {
-      clearTimeout(stop);
       clearTimeout(abandon);
+      stop.removeEventListener("abort", end);
     };
     child.once("error", (error) => {
       finish();

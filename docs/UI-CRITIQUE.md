@@ -58,7 +58,7 @@ When Google's [`android` CLI](https://developer.android.com/tools/agents/android
 
 Desktop support covers Compose Desktop and Swing-hosted Compose. Spectre sends synthetic events inside the app, so the pointer and keyboard stay with the user. Pioneer refuses an app that takes real input unless the caller passes `--allow-real-input`. The app's windows still open on the current desktop. Spectre plans [off-screen desktops](https://github.com/rock3r/spectre/issues/736) and [apps outside Compose](https://github.com/rock3r/spectre/issues/681). Both belong in `spectre-driver.ts` when they ship.
 
-Measured motion includes any loading that the action starts. Recordings show duration and staging. They cannot show dropped frames or touch latency.
+Measured motion includes any loading that the action starts. Recordings last until shortly after the action ends. They show duration and staging. They cannot show dropped frames or touch latency.
 
 ## Result contract
 

@@ -120,9 +120,10 @@ describe("iOS driver", () => {
       udid: "U",
       bundleId: "app.test",
       run,
-      recordVideo: async (_udid, _file, _durationMs, onStart) => {
+      recordVideo: async (_udid, _file, onStart, stop) => {
         onStart();
-        await new Promise((resolve) => setTimeout(resolve, 3500));
+        // The recording lasts until the driver ends it, however slow the action is.
+        await new Promise((resolve) => stop.addEventListener("abort", resolve, { once: true }));
         recorded = true;
       },
     });

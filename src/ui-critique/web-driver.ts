@@ -719,6 +719,7 @@ async function connect(
     },
     async record(action) {
       const encoded: { atMs: number; data: string }[] = [];
+      let endedAt = 0;
       const stop = tools.onEvent((method, params, source) => {
         if (method !== "Page.screencastFrame" || source !== session) return;
         const timestamp = isRecord(params.metadata) ? Number(params.metadata.timestamp) : 0;
@@ -732,6 +733,7 @@ async function connect(
         await pause(400);
         await action();
         await pause(1500);
+        endedAt = Date.now();
       } finally {
         await page("Page.stopScreencast").catch(() => {});
         stop();
@@ -744,7 +746,9 @@ async function connect(
       // Chrome sends a frame only when something changed, so repeat the last one as stillness
       // unless frames were still arriving when the recording stopped.
       const last = frames.at(-1);
-      if (last !== undefined && last.atMs < 1700) frames.push({ atMs: 1900, image: last.image });
+      const end = endedAt - start;
+      if (last !== undefined && end - last.atMs > 200)
+        frames.push({ atMs: end, image: last.image });
       return frames;
     },
     close,

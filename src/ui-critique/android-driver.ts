@@ -598,10 +598,11 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
         await assertInApp();
         let left: ForegroundState | undefined;
         let running = true;
+        let late = false;
         const recording = device(
           "shell",
-          ["screenrecord", "--time-limit", "4", remote],
-          15_000,
+          ["screenrecord", "--time-limit", "30", remote],
+          45_000,
         ).finally(() => {
           running = false;
         });
@@ -617,12 +618,22 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
         try {
           await pause(1200);
           await action();
+          await pause(1800);
+          late = !running;
         } finally {
+          // screenrecord finalizes the file on SIGINT. Its own time limit is the fallback.
+          await shell("pkill", "-INT", "-x", "screenrecord").catch(() => {});
           await recording.catch(() => {});
           await watching;
         }
         await recording;
         if (left !== undefined) throw appLeft(left, "The recording was discarded. ");
+        if (late) {
+          throw new UiDriverError(
+            "UI_CRITIQUE_TOOL_FAILED",
+            "The recording ended before the action did, because the device is slow. The action was still sent. Look at the screen before you repeat it.",
+          );
+        }
         const video = path.join(directory, "motion.mp4");
         await run("adb", ["-s", serial, "pull", remote, video]);
         return await framesFromVideo(video, run);

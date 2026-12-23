@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { UiDriver } from "./driver.js";
+import { analyzeMotion } from "./motion.js";
 import { decodePng } from "./png.js";
 import { contrastRatio, createWebDriver, findChrome, parseColor } from "./web-driver.js";
 
@@ -87,6 +88,11 @@ describe.skipIf(chrome === undefined)("web driver", () => {
     const target = await element("Move");
     const frames = await driver.record(async () => await driver.tap(target));
     expect(frames.length).toBeGreaterThan(3);
+    const slow = await driver.record(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      await driver.tap(target);
+    });
+    expect(analyzeMotion(slow)).toMatchObject({ changed: true, settled: true });
   }, 20_000);
 
   it("applies viewport, zoom and dark mode", async () => {

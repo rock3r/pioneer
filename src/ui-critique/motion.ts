@@ -71,7 +71,7 @@ export async function framesFromVideo(
       "-i",
       video,
       "-t",
-      "5",
+      "12",
       "-vf",
       `fps=${VIDEO_FPS},scale=270:-2`,
       path.join(directory, "%04d.png"),

@@ -137,6 +137,16 @@ describe("Android driver", () => {
     expect((await driver.capture()).outsideApp).toBe(true);
   }, 15_000);
 
+  it("says so when the recording ended before the action did", async () => {
+    const { run } = fakeDevice();
+    const driver = await createAndroidDriver({
+      serial: "emulator-1",
+      packageName: "app.test",
+      run,
+    });
+    await expect(driver.record(async () => {})).rejects.toThrow(/ended before the action/);
+  }, 15_000);
+
   it("allows system surfaces that belong to the app's flow", () => {
     const text = visibleWindow("app.test") + visibleWindow("com.android.permissioncontroller");
     expect(parseVisibleWindows(text, "app.test")).toEqual({ inApp: true });
