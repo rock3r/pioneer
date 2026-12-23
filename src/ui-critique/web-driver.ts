@@ -245,6 +245,8 @@ interface LayoutEntry {
   readonly style?: string;
 }
 
+const REPLACED_ELEMENTS = new Set(["CANVAS", "EMBED", "IFRAME", "IMG", "OBJECT", "VIDEO", "svg"]);
+
 /** Joins layout geometry and computed style to DOM nodes, in viewport coordinates. */
 function readLayout(snapshot: Record<string, unknown>): ReadonlyMap<number, LayoutEntry> {
   const strings = Array.isArray(snapshot.strings) ? snapshot.strings.map(String) : [];
@@ -288,6 +290,30 @@ function readLayout(snapshot: Record<string, unknown>): ReadonlyMap<number, Layo
     return false;
   };
 
+  const names = numbers(document.nodes.nodeName);
+  const painted = nodeIndexes.flatMap((node, layout) => {
+    const image = styleOf(layout, "background-image");
+    const paints =
+      (image && image !== "none") ||
+      (parseColor(styleOf(layout, "background-color"))?.[3] ?? 0) > 0 ||
+      REPLACED_ELEMENTS.has(strings[names[node] ?? -1] ?? "");
+    const [x = 0, y = 0, width = 0, height = 0] = bounds[layout] ?? [];
+    return paints && width > 0 && height > 0 ? [{ node, x, y, width, height }] : [];
+  });
+  /** Content outside the ancestor chain can sit behind or over the text and change its contrast. */
+  const overlapped = (node: number, [x = 0, y = 0, width = 0, height = 0]: readonly number[]) => {
+    const ancestors = new Set<number>();
+    for (let current = node; current >= 0; current = parents[current] ?? -1) ancestors.add(current);
+    return painted.some(
+      (box) =>
+        !ancestors.has(box.node) &&
+        box.x < x + width &&
+        box.x + box.width > x &&
+        box.y < y + height &&
+        box.y + box.height > y,
+    );
+  };
+
   const result = new Map<number, LayoutEntry>();
   nodeIndexes.forEach((node, layout) => {
     const backendId = backendIds[node];
@@ -300,7 +326,10 @@ function readLayout(snapshot: Record<string, unknown>): ReadonlyMap<number, Layo
       const color = parseColor(styleOf(source, "color"));
       const behind = backdrop(node);
       const ratio =
-        color === undefined || behind === undefined || translucent(node)
+        color === undefined ||
+        behind === undefined ||
+        translucent(node) ||
+        overlapped(node, bounds[layout] ?? [])
           ? "contrast not measurable"
           : `contrast ${contrastRatio(blend(color, behind), behind).toFixed(1)}:1`;
       const family = styleOf(source, "font-family").split(",")[0]?.replaceAll('"', "") ?? "";
