@@ -16,6 +16,7 @@ export const REVIEW_USAGE = `Usage:
   pioneer eval install-linux
   pioneer eval run --run-dir DIR [options] [--work-log FILE] -- COMMAND [ARG ...]
   pioneer deep-review --source DIR --packet FILE --config FILE [--output FILE] [--work-log FILE] [--scratch-base DIR]
+  pioneer ui-critique --target TARGET --model PROVIDER/MODEL [options]
   pioneer github deep-review start|collect|publish ...
 
 Commands:
@@ -27,6 +28,7 @@ Commands:
   update        Install the latest Pioneer release through npm.
   eval          Prepare isolated skill evaluations or run an evaluation actor.
   deep-review   Run a review council from a packet and configuration file.
+  ui-critique   Critique a running app or website with a design panel.
   github        Collect or publish a GitHub deep review.
 
 On macOS and Linux, Pioneer runs review actors in a native sandbox.

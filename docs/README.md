@@ -8,6 +8,7 @@
 | [Pi compatibility](PI-COMPATIBILITY.md) | Supported versions, required capabilities, and release checks |
 | [Pi extensions](PI-EXTENSIONS.md) | Snapshots, provider hooks, tool limits, and isolated discovery |
 | [CLI reference](CLI-REFERENCE.md) | Commands and options |
+| [UI critique](UI-CRITIQUE.md) | Live design panel, target drivers, result contract, and guideline packs |
 | [Skill evals](EVALS.md) | Preparation, execution, platform evidence, and setup |
 | [Plugin packaging](PLUGIN-PACKAGING.md) | Agent Plugins, Codex, and Claude Code packages |
 | [Releasing](RELEASING.md) | Platform checks, npm provenance, and publication from tags |

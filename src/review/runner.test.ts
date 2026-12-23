@@ -902,6 +902,27 @@ describe("review RPC runner", () => {
     ).resolves.toBe("No findings.");
   });
 
+  it("terminates a running actor when its signal aborts", async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    const running = runReviewRpc(
+      [process.execPath, "-e", "process.stdin.resume(); setInterval(() => {}, 1000)"],
+      process.cwd(),
+      process.env,
+      "Review the source",
+      60_000,
+      { signal: controller.signal },
+    );
+    setTimeout(() => controller.abort(), 200);
+    await expect(running).rejects.toThrow(/cancelled/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    await expect(
+      runReviewRpc([process.execPath], process.cwd(), process.env, "x", 1000, {
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow();
+  }, 15_000);
+
   it("rejects a tool event in tool-free RPC", async () => {
     await expect(
       runReviewRpc(

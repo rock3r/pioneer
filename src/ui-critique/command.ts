@@ -1,0 +1,334 @@
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
+import path from "node:path";
+import { CliUsageError } from "../diagnostics.js";
+import { reviewWorkLogDirectory } from "../review/work-log.js";
+import { assertNativeSandboxReady } from "../sandbox/platform-readiness.js";
+import { createStableDirectory } from "../stable-directory.js";
+import { isThinkingLevel, type ThinkingLevel } from "../thinking-level.js";
+import { createPiCritiqueActor } from "./actor.js";
+import { parsePreviousCritique } from "./contract.js";
+import { PERSONAS, QUICK_PANEL } from "./personas.js";
+import type { UiCritiqueResult } from "./report.js";
+import { runUiCritique } from "./runner.js";
+import type { Material } from "./session.js";
+import { availableTargets, driverSource, parseTarget } from "./target.js";
+
+export const UI_CRITIQUE_USAGE = `Usage:
+  pioneer ui-critique --target TARGET --model PROVIDER/MODEL [options]
+  pioneer ui-critique targets
+
+Targets:
+  http://localhost:3000            A website in headless Chrome
+  android:PACKAGE[@SERIAL]         An installed app. Name the serial for a physical device.
+  ios:BUNDLE_ID[@UDID]             An installed app. Needs AXe.
+  desktop:PID                      A running Compose Desktop app. Needs Spectre.
+  desktop:/absolute/launcher       A launcher that Pioneer starts and stops. Needs Spectre.
+
+Options:
+  --model PROVIDER/MODEL           Reviewer model. Repeat it to mix models across the panel.
+  --director-model PROVIDER/MODEL  Model that decides. Defaults to the first --model.
+  --thinking LEVEL                 Thinking level for every seat.
+  --panel full|quick|SEAT,...      Seats: ${PERSONAS.map(({ id }) => id).join(", ")}.
+                                   quick is ${QUICK_PANEL.join(", ")}.
+  --brief FILE                     What the product is, who it is for, and what is test data.
+  --task TEXT                      Something people come to do. Repeatable.
+  --avoid TEXT                     Something reviewers must leave alone. Repeatable.
+  --project DIR                    Offer PRODUCT.md, DESIGN.md and MOTION.md from this directory.
+  --reference FILE                 Offer a text file or image, such as a reference screen. Repeatable.
+  --previous FILE                  result.json of an earlier critique to check for fixes.
+  --output DIR                     New directory for the result. Defaults to a private one.
+  --platform macos|windows|gnome|kde  Conventions for a desktop target.
+  --allow-real-input               Let a desktop target take over the pointer and keyboard.
+  --max-must-fix N                 Limit on must-fix issues, 1 to 20. Defaults to 7.
+  --timeout-minutes N              Limit for each seat, 1 to 60. Defaults to 15.
+  --pi-home DIR                    Pi configuration to use.
+
+Exit codes: 0 ship, 1 changes recommended or usage error, 3 no complete decision.`;
+
+export interface CritiqueArguments {
+  readonly target: string;
+  readonly models: readonly string[];
+  readonly directorModel: string;
+  readonly thinking?: ThinkingLevel;
+  readonly panel: readonly string[];
+  readonly brief?: string;
+  readonly tasks: readonly string[];
+  readonly avoid: readonly string[];
+  readonly project?: string;
+  readonly references: readonly string[];
+  readonly previous?: string;
+  readonly output?: string;
+  readonly platform?: string;
+  readonly allowRealInput: boolean;
+  readonly maximumMustFix?: number;
+  readonly timeoutMinutes?: number;
+  readonly piHome?: string;
+}
+
+const VALUE_OPTIONS = new Set([
+  "--target",
+  "--model",
+  "--director-model",
+  "--thinking",
+  "--panel",
+  "--brief",
+  "--task",
+  "--avoid",
+  "--project",
+  "--reference",
+  "--previous",
+  "--output",
+  "--platform",
+  "--max-must-fix",
+  "--timeout-minutes",
+  "--pi-home",
+]);
+const REPEATABLE = new Set(["--model", "--task", "--avoid", "--reference"]);
+
+function usage(problem: string): never {
+  throw new CliUsageError(`${problem}\n\n${UI_CRITIQUE_USAGE}`);
+}
+
+export function parseCritiqueArgs(args: readonly string[]): CritiqueArguments {
+  const values = new Map<string, string[]>();
+  let allowRealInput = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const name = args[index] ?? "";
+    if (name === "--allow-real-input") {
+      allowRealInput = true;
+      continue;
+    }
+    const value = args[index + 1];
+    if (!VALUE_OPTIONS.has(name)) usage(`Unknown option ${name}`);
+    if (value === undefined || value.startsWith("--") || !value.trim()) {
+      usage(`${name} needs a value`);
+    }
+    const existing = values.get(name) ?? [];
+    if (existing.length > 0 && !REPEATABLE.has(name)) usage(`${name} was given twice`);
+    values.set(name, [...existing, value]);
+    index += 1;
+  }
+  const one = (name: string): string | undefined => values.get(name)?.[0];
+  const many = (name: string): readonly string[] => values.get(name) ?? [];
+  const integer = (name: string, maximum: number): number | undefined => {
+    const text = one(name);
+    if (text === undefined) return undefined;
+    const value = Number(text);
+    if (!Number.isInteger(value) || value < 1 || value > maximum) {
+      usage(`${name} must be a whole number from 1 to ${maximum}`);
+    }
+    return value;
+  };
+  const target = one("--target") ?? usage("--target is required");
+  const models = many("--model");
+  const firstModel = models[0] ?? usage("--model is required");
+  const thinking = one("--thinking");
+  if (thinking !== undefined && !isThinkingLevel(thinking))
+    usage("--thinking is not a known level");
+  const requested = one("--panel") ?? "full";
+  const all = PERSONAS.map(({ id }) => id);
+  const panel =
+    requested === "full" ? all : requested === "quick" ? QUICK_PANEL : requested.split(",");
+  if (panel.some((id) => !all.includes(id)) || new Set(panel).size !== panel.length) {
+    usage(`--panel accepts full, quick, or each of ${all.join(", ")} at most once`);
+  }
+  const maximumMustFix = integer("--max-must-fix", 20);
+  const timeoutMinutes = integer("--timeout-minutes", 60);
+  const optional = {
+    brief: one("--brief"),
+    project: one("--project"),
+    previous: one("--previous"),
+    output: one("--output"),
+    platform: one("--platform"),
+    piHome: one("--pi-home"),
+  };
+  return {
+    target,
+    models,
+    directorModel: one("--director-model") ?? firstModel,
+    panel,
+    tasks: many("--task"),
+    avoid: many("--avoid"),
+    references: many("--reference"),
+    allowRealInput,
+    ...(thinking === undefined ? {} : { thinking }),
+    ...(maximumMustFix === undefined ? {} : { maximumMustFix }),
+    ...(timeoutMinutes === undefined ? {} : { timeoutMinutes }),
+    ...(Object.fromEntries(
+      Object.entries(optional).filter(([, value]) => value !== undefined),
+    ) as Partial<Record<keyof typeof optional, string>>),
+  };
+}
+
+const PROJECT_DOCUMENTS = ["PRODUCT.md", "DESIGN.md", "MOTION.md"];
+const IMAGE_TYPES = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".webp", "image/webp"],
+]);
+const TEXT_TYPES = new Set([".md", ".txt", ".json"]);
+const MAXIMUM_TEXT = 256 * 1024;
+const MAXIMUM_IMAGE = 2 * 1024 * 1024;
+
+async function readBounded(file: string, maximum: number): Promise<Buffer> {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => undefined);
+  try {
+    const details = await handle?.stat();
+    if (handle === undefined || details?.isFile() !== true) {
+      throw new Error(`[UI_CRITIQUE_MATERIAL_INVALID] ${file} is not a readable file`);
+    }
+    if (details.size > maximum) {
+      throw new Error(`[UI_CRITIQUE_MATERIAL_INVALID] ${file} is larger than ${maximum} bytes`);
+    }
+    return await handle.readFile();
+  } finally {
+    await handle?.close();
+  }
+}
+
+export async function loadMaterials(
+  project: string | undefined,
+  references: readonly string[],
+): Promise<ReadonlyMap<string, Material>> {
+  const materials = new Map<string, Material>();
+  if (project !== undefined) {
+    const root = await realpath(project);
+    for (const name of PROJECT_DOCUMENTS) {
+      const file = await realpath(path.join(root, name)).catch(() => undefined);
+      if (file === undefined) continue;
+      // A checkout is not trusted to point at the operator's other files.
+      if (!file.startsWith(`${root}${path.sep}`)) {
+        throw new Error(`[UI_CRITIQUE_MATERIAL_INVALID] ${name} links outside the project`);
+      }
+      const data = await readBounded(file, MAXIMUM_TEXT);
+      materials.set(name, { kind: "text", text: data.toString("utf8") });
+    }
+  }
+  for (const reference of references) {
+    const name = path.basename(reference);
+    const extension = path.extname(name).toLowerCase();
+    const mimeType = IMAGE_TYPES.get(extension);
+    if (materials.has(name) || (mimeType === undefined && !TEXT_TYPES.has(extension))) {
+      throw new Error(
+        `[UI_CRITIQUE_MATERIAL_INVALID] ${name} is a duplicate or not a Markdown, text, JSON, PNG, JPEG or WebP file`,
+      );
+    }
+    const data = await readBounded(
+      reference,
+      mimeType === undefined ? MAXIMUM_TEXT : MAXIMUM_IMAGE,
+    );
+    materials.set(
+      name,
+      mimeType === undefined
+        ? { kind: "text", text: data.toString("utf8") }
+        : { kind: "image", data, mimeType },
+    );
+  }
+  return materials;
+}
+
+export function critiqueExitCode(result: Pick<UiCritiqueResult, "status" | "verdict">): number {
+  if (result.status !== "complete") return 3;
+  return result.verdict === "ship" ? 0 : 1;
+}
+
+async function outputDirectory(requested: string | undefined): Promise<string> {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const parent =
+    requested === undefined
+      ? path.join(path.dirname(reviewWorkLogDirectory()), "ui-critiques")
+      : path.dirname(path.resolve(requested));
+  await createStableDirectory(parent, process.platform, "UI critique output");
+  const directory = requested === undefined ? path.join(parent, stamp) : path.resolve(requested);
+  if ((await lstat(directory).catch(() => undefined)) !== undefined) {
+    throw new Error(`[UI_CRITIQUE_OUTPUT_EXISTS] ${directory} already exists`);
+  }
+  return directory;
+}
+
+export async function runUiCritiqueCli(args: readonly string[]): Promise<number> {
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(`${UI_CRITIQUE_USAGE}\n`);
+    return 0;
+  }
+  if (args.length === 1 && args[0] === "targets") {
+    process.stdout.write(`${JSON.stringify(await availableTargets(), null, 2)}\n`);
+    return 0;
+  }
+  const options = parseCritiqueArgs(args);
+  const target = parseTarget(options.target);
+  if (process.platform === "win32") {
+    throw new Error("[UI_CRITIQUE_PLATFORM_UNSUPPORTED] UI critique needs macOS or Linux");
+  }
+  const brief =
+    options.brief === undefined
+      ? undefined
+      : (await readBounded(options.brief, 64 * 1024)).toString("utf8");
+  const previous =
+    options.previous === undefined
+      ? undefined
+      : parsePreviousCritique(
+          JSON.parse((await readBounded(options.previous, 8 * 1024 * 1024)).toString("utf8")),
+        );
+  const materials = await loadMaterials(options.project, options.references);
+  await assertNativeSandboxReady();
+  const source = await driverSource(target, {
+    allowRealInput: options.allowRealInput,
+    ...(options.platform === undefined ? {} : { platform: options.platform }),
+  });
+  const outputDir = await outputDirectory(options.output);
+  process.stderr.write(`[PIONEER_UI_CRITIQUE] ${outputDir}\n`);
+
+  const controller = new AbortController();
+  const stop = (): void => controller.abort();
+  // These stay in place until the app and device are released, so a second Ctrl-C cannot skip that.
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const signal of signals) process.on(signal, stop);
+  try {
+    const result = await runUiCritique({
+      source,
+      actor: createPiCritiqueActor({
+        ...(options.thinking === undefined ? {} : { thinking: options.thinking }),
+        ...(options.piHome === undefined ? {} : { piHomeSource: path.resolve(options.piHome) }),
+      }),
+      outputDir,
+      models: options.models,
+      directorModel: options.directorModel,
+      panel: options.panel,
+      tasks: options.tasks,
+      avoid: options.avoid,
+      materials,
+      signal: controller.signal,
+      onProgress: (message) => process.stderr.write(`${message}\n`),
+      ...(brief === undefined ? {} : { brief }),
+      ...(previous === undefined ? {} : { previous }),
+      ...(options.maximumMustFix === undefined ? {} : { maximumMustFix: options.maximumMustFix }),
+      ...(options.timeoutMinutes === undefined
+        ? {}
+        : { timeoutMs: options.timeoutMinutes * 60_000 }),
+    });
+    const count = (priority: string): number =>
+      result.issues.filter((issue) => issue.priority === priority).length;
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          schemaVersion: result.schemaVersion,
+          status: result.status,
+          verdict: result.verdict,
+          mustFix: count("must-fix"),
+          shouldFix: count("should-fix"),
+          polish: count("polish"),
+          report: path.join(outputDir, "report.md"),
+          result: path.join(outputDir, "result.json"),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    return critiqueExitCode(result);
+  } finally {
+    for (const signal of signals) process.off(signal, stop);
+  }
+}

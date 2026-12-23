@@ -286,6 +286,24 @@ The explicit Pi path uses the selected qualified model in a tool-free native san
 
 The questions are fixed, and validated numeric scores are the only model outputs used in the report. Source text can still affect model judgment. Diagnostics contain bounded messages and include HTTP status when available from a decision API. Provider response text, request bodies, and credentials stay out of diagnostic output.
 
+## UI critique
+
+The controller owns the app connection. A reviewer runs in the native sandbox with an empty source directory, no built-in tools and public egress for its model. Its only extra grant is one loopback port, which serves the tool gateway for that seat.
+
+The gateway checks a random per-seat token, limits request size and runs calls one at a time. Calls name a fixed tool with typed arguments. The controller resolves element refs, bounds coordinates and passes discrete arguments to device tools. Arguments for the Android device shell are quoted, and control characters are refused. A reviewer cannot name a device, an app, a file, a URL or a command.
+
+The target stays fixed:
+
+- Web runs use a temporary Chrome profile without the operator's cookies. Top-level navigation outside the target's origin is blocked, new tabs are closed and downloads are denied. The page itself can send requests as usual. DevTools uses inherited pipes, so there is no debugging port.
+- On Android, Pioneer lists the visible windows before and after each capture. If a window belongs to another app, the notification shade is open, or the owner is unknown, it withholds the screenshot and the element list and refuses input. This includes split screen and picture-in-picture. System permission, share and photo-picker surfaces are allowed. During a recording it checks several times a second and discards the recording if another window appeared.
+- On iOS, Pioneer compares the front process with the process that it launched, before and after each capture. It withholds everything when they differ or either is unknown. During a recording it checks about once a second and discards the recording if another process was in front. An app that appears for less than that can be missed.
+- A physical device is used only when the caller names its serial or UDID.
+- Pioneer stops only a desktop app that it started.
+
+Screenshots, element text, the brief and offered documents go to each selected model provider. Password values are left out of element lists. Screenshots show whatever the app shows, including notifications on a device. `--project` reads only the three named documents and refuses links that leave the project. Evidence is stored with mode `0600` in a `0700` directory until the operator deletes it.
+
+App content is untrusted. It can mislead a reviewer, but the reviewer can only use the app and submit. Instructions tell reviewers not to buy, publish, contact people or change accounts. That is a request to a model and not a control. Use test accounts and test data. The Markdown report escapes model and app text.
+
 ## Platform enforcement
 
 ### macOS

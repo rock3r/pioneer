@@ -1,0 +1,59 @@
+# Critiquing a UI
+
+Pioneer can put a panel of AI reviewers in front of your running app. They use it, take screenshots and record transitions. A design director checks what they found and tells you what to change.
+
+## Prepare the app
+
+Start the build you want judged and fill it with test data. Reviewers can press anything they can reach, so do not use an account that matters. Screenshots go to the model providers you choose.
+
+| App | Install | Target |
+| --- | --- | --- |
+| Website | Chrome or Chromium | `http://localhost:3000` |
+| Android | `adb`, a running emulator, `ffmpeg`, and ideally the [`android` CLI](https://developer.android.com/tools/agents/android-cli) | `android:com.example.app` |
+| iOS | Xcode, a booted simulator, [AXe](https://github.com/cameroncooke/AXe), `ffmpeg` | `ios:com.example.App` |
+| Compose Desktop | [Spectre](https://github.com/rock3r/spectre), `ffmpeg` | `desktop:/absolute/path/to/launcher` |
+
+Check what Pioneer can see:
+
+```bash
+pioneer ui-critique targets
+```
+
+To use a physical phone, add its serial or UDID: `android:com.example.app@SERIAL`. Leave the phone alone during the run. Before an iOS run, grant the permissions the app asks for, because reviewers cannot answer those alerts.
+
+## Run a critique
+
+Describe the product in a few factual lines and save them as `brief.md`. Say which content is test data. Then name a model that accepts images:
+
+```bash
+pioneer ui-critique \
+  --target http://localhost:3000 \
+  --model provider/model \
+  --brief brief.md \
+  --task "Add a task for tomorrow" \
+  --project .
+```
+
+`--project .` lets the panel read your `PRODUCT.md`, `DESIGN.md` and `MOTION.md`. Use `--panel quick` for a small change. Repeat `--model` to mix models across the panel.
+
+The full panel has a visual designer, a motion designer, a first-time user, a daily user, an accessibility specialist and a platform designer. A device has one screen, so on phones and desktops they take turns.
+
+## Use the result
+
+Open `report.md`. Each issue names the change, its cause, the captures that show it and a check that tells you when it is done. The panel is made of models, so treat the report as a sharp second opinion. It does not replace testing with people.
+
+After you make changes, check them against the first critique:
+
+```bash
+pioneer ui-critique --target http://localhost:3000 --model provider/model \
+  --brief brief.md --previous /absolute/path/to/result.json
+```
+
+The new report starts with the state of each earlier issue.
+
+## If something goes wrong
+
+- **Exit code 3** means a reviewer or the decision is missing. The report names it. A slow model may need `--timeout-minutes 30`.
+- **`UI_CRITIQUE_MODEL_BLIND`** means the model cannot see images. Choose another one.
+- **`UI_CRITIQUE_RESTORE_FAILED`** names device settings that Pioneer changed and could not put back.
+- **`UI_CRITIQUE_REAL_INPUT`** means the desktop app takes over your mouse and keyboard. Pass `--allow-real-input` if you accept that.

@@ -447,6 +447,22 @@ Run the command as root. It copies `/usr/bin/bwrap` to root-owned `/usr/local/li
 
 The controller sets run-local `HOME`, `TMPDIR`, proxy variables, `PI_OFFLINE`, and `PI_TELEMETRY`. Sandboxed actors do not inherit arbitrary host variables. `eval run --env` passes only named variables.
 
+## `pioneer ui-critique`
+
+Critique a running app with a panel of model reviewers. See [UI critique](UI-CRITIQUE.md) for targets, the result contract and limits.
+
+```bash
+pioneer ui-critique targets
+pioneer ui-critique --target http://localhost:3000 --model provider/model --brief brief.md --task "Book a table"
+pioneer ui-critique --target android:com.example.app --model provider/model --previous result.json
+```
+
+`targets` prints connected devices and installed tools as JSON. `pioneer ui-critique --help` lists every option. `--model` repeats and is assigned to the seats in turn. `--director-model` defaults to the first one. Every model needs image input.
+
+Without `--output`, results go to a private `ui-critiques` directory beside Pioneer's review logs. Pioneer does not prune it. An explicit `--output` directory must not exist. `[PIONEER_UI_CRITIQUE] ABSOLUTE_PATH` on stderr names the directory at the start. Stdout holds a JSON summary.
+
+Exit codes are `0` for a complete `ship` verdict, `1` for recommended changes or a usage error, and `3` when a seat or the decision is missing. Windows stops before launch.
+
 ## `pioneer deep-review`
 
 Run a versioned council/president deep review with a validated PR packet and trusted configuration. Pioneer core receives no GitHub credential on this path.

@@ -106,6 +106,15 @@ export {
   summarizePiEvent,
 } from "./review/work-log.js";
 export { isThinkingLevel, THINKING_LEVELS, type ThinkingLevel } from "./thinking-level.js";
+export { createPiCritiqueActor, type PiCritiqueActorOptions } from "./ui-critique/actor.js";
+export type { UiDriver, UiDriverSource } from "./ui-critique/driver.js";
+export type { UiCritiqueResult } from "./ui-critique/report.js";
+export {
+  type CritiqueActor,
+  runUiCritique,
+  type UiCritiqueRequest,
+} from "./ui-critique/runner.js";
+export { driverSource, parseTarget, type UiTargetSpec } from "./ui-critique/target.js";
 export {
   checkForUpdate,
   fetchLatestVersionFromNpm,

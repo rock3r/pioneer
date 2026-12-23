@@ -107,6 +107,8 @@ try {
   await access(path.join(packageRoot, "pi-compatibility.json"));
   await access(path.join(packageRoot, "dist", "review", "windows-process-start.js"));
   await access(path.join(packageRoot, "dist", "deep-review", "inspection-extension", "index.ts"));
+  await access(path.join(packageRoot, "dist", "ui-critique", "device-extension.js"));
+  await access(path.join(packageRoot, "plugins", "pioneer", "skills", "ui-critique", "SKILL.md"));
   const legacyEvalCliPresent = await access(path.join(packageRoot, "dist", "eval-run-cli.js")).then(
     () => true,
     () => false,
@@ -175,6 +177,7 @@ try {
     !primaryHelp.stdout.includes("pioneer doctor") ||
     !primaryHelp.stdout.includes("pioneer deep-review") ||
     !primaryHelp.stdout.includes("pioneer check-comments") ||
+    !primaryHelp.stdout.includes("pioneer ui-critique") ||
     !primaryHelp.stdout.includes("--report FILE")
   ) {
     throw new Error(`primary CLI did not advertise unified review/eval commands`);

@@ -14,12 +14,14 @@ plugins/pioneer/
 ├── LICENSE
 ├── README.md
 ├── plugin.json
-└── skills/pioneer/
-    ├── evals/evals.json
-    └── SKILL.md
+└── skills/
+    ├── pioneer/
+    │   ├── evals/evals.json
+    │   └── SKILL.md
+    └── ui-critique/SKILL.md
 ```
 
-Agent Plugins v1 clients, Codex, and Claude Code load the same skill. It calls the installed `pioneer` executable. Users install Pi and configure provider credentials separately.
+Agent Plugins v1 clients, Codex, and Claude Code load the same skills. They call the installed `pioneer` executable. Users install Pi and configure provider credentials separately.
 
 ## Portable Agent Plugins definition
 
