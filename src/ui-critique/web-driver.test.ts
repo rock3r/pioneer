@@ -21,11 +21,11 @@ describe("contrast", () => {
 const chrome = findChrome();
 const PAGE = `<!doctype html><meta name=viewport content="width=device-width"><title>Fixture</title>
 <style>body{font:16px/24px sans-serif;background:#fff;color:#000;margin:16px;height:3000px}
-small{color:#aaa}#box{width:80px;height:80px;background:red;transition:transform 200ms}
+small{color:#aaa}#spin{width:40px;height:40px;background:blue}#spin.go{animation:s 300ms linear infinite alternate}@keyframes s{to{transform:translateX(200px)}}#box{width:80px;height:80px;background:red;transition:transform 200ms}
 #box.on{transform:translateX(150px)}@media(prefers-color-scheme:dark){body{background:#111;color:#eee}}</style>
 <h1>Hello</h1><small>Faint text</small><div style="opacity:.2"><p>Ghost text</p></div>
 <button onclick="document.querySelector('h1').textContent='Pressed'">Press me</button>
-<button id=m onclick="document.querySelector('#box').classList.toggle('on')">Move</button><div id=box></div>
+<button onclick="document.querySelector('#spin').classList.add('go')">Spin</button><div id=spin></div><button id=m onclick="document.querySelector('#box').classList.toggle('on')">Move</button><div id=box></div>
 <input aria-label="Name"><input type=password aria-label=Secret value=hunter2><div id=s></div><script>document.querySelector("#s").attachShadow({mode:"open"}).innerHTML="<input type=password aria-label=Shadow value=hunter2>"</script><a href="https://example.com/">Leave</a>
 <p style="margin-top:1500px">Far below</p>`;
 
@@ -55,7 +55,7 @@ describe.skipIf(chrome === undefined)("web driver", () => {
     const { port } = server.address() as AddressInfo;
     driver = await createWebDriver({ url: `http://127.0.0.1:${port}/` });
     await driver.launch();
-  }, 30_000);
+  }, 90_000);
   afterAll(async () => {
     await driver?.close();
     server?.close();
@@ -111,6 +111,17 @@ describe.skipIf(chrome === undefined)("web driver", () => {
     expect(capture.elements.some((entry) => entry.name === "Leave")).toBe(true);
   }, 20_000);
 
+  it("does not call an endless animation settled after a long action", async () => {
+    await driver.launch();
+    const target = await element("Spin");
+    const frames = await driver.record(async () => {
+      await driver.tap(target);
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+    });
+    expect(frames.at(-1)?.atMs).toBeGreaterThan(4500);
+    expect(analyzeMotion(frames)).toMatchObject({ changed: true, settled: false });
+  }, 30_000);
+
   it.skipIf(process.platform === "win32")(
     "leaves no process or profile behind",
     async () => {
@@ -127,6 +138,6 @@ describe.skipIf(chrome === undefined)("web driver", () => {
       expect(running).not.toContain(String(created));
       expect(await profiles()).toEqual(before);
     },
-    30_000,
+    90_000,
   );
 });

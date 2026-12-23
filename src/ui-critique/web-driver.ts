@@ -170,6 +170,7 @@ class DevTools {
     method: string,
     params: Readonly<Record<string, unknown>> = {},
     sessionId?: string,
+    timeoutMs = 15_000,
   ): Promise<Record<string, unknown>> {
     if (this.stopped) throw new UiDriverError("UI_CRITIQUE_TARGET_UNAVAILABLE", "Chrome stopped");
     this.nextId += 1;
@@ -178,7 +179,7 @@ class DevTools {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new UiDriverError("UI_CRITIQUE_TOOL_FAILED", `Chrome did not answer ${method}`));
-      }, 15_000);
+      }, timeoutMs);
       this.pending.set(id, {
         resolve: (value) => {
           clearTimeout(timer);
@@ -463,7 +464,8 @@ async function connect(
   close: () => Promise<void>,
 ): Promise<UiDriver> {
   const tools = new DevTools(child.stdio[3] as Writable, child.stdio[4] as Readable);
-  const listed = await tools.send("Target.getTargets");
+  // The first answer waits for Chrome to start, which is slow on a busy machine.
+  const listed = await tools.send("Target.getTargets", {}, undefined, 60_000);
   const infos = Array.isArray(listed.targetInfos) ? listed.targetInfos.filter(isRecord) : [];
   const targetId = infos.find((info) => info.type === "page")?.targetId;
   const attached = await tools.send("Target.attachToTarget", { targetId, flatten: true });
@@ -718,14 +720,17 @@ async function connect(
       await pause(500);
     },
     async record(action) {
-      const encoded: { atMs: number; data: string }[] = [];
+      type EncodedFrame = { readonly atMs: number; readonly data: string };
+      let encoded: EncodedFrame[] = [];
+      let latest: EncodedFrame | undefined;
       let endedAt = 0;
       const stop = tools.onEvent((method, params, source) => {
         if (method !== "Page.screencastFrame" || source !== session) return;
         const timestamp = isRecord(params.metadata) ? Number(params.metadata.timestamp) : 0;
-        if (encoded.length < 150) {
-          encoded.push({ atMs: timestamp * 1000, data: String(params.data) });
-        }
+        latest = { atMs: timestamp * 1000, data: String(params.data) };
+        if (latest.atMs - (encoded.at(-1)?.atMs ?? 0) >= 30) encoded.push(latest);
+        // Thin the whole recording instead of dropping its end.
+        if (encoded.length > 400) encoded = encoded.filter((_, index) => index % 2 === 0);
         page("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
       });
       try {
@@ -738,6 +743,7 @@ async function connect(
         await page("Page.stopScreencast").catch(() => {});
         stop();
       }
+      if (latest !== undefined && encoded.at(-1) !== latest) encoded.push(latest);
       const start = encoded[0]?.atMs ?? 0;
       const frames: TimedFrame[] = encoded.map((frame) => ({
         atMs: frame.atMs - start,

@@ -8,7 +8,7 @@ function frame(shade: number): RgbaImage {
 
 describe("analyzeMotion", () => {
   it("measures the span in which pixels change and trims idle frames", () => {
-    const shades = [0, 0, 0, 60, 120, 180, 180, 180];
+    const shades = [0, 0, 0, 60, 120, 180, 180, 180, 180, 180, 180];
     const result = analyzeMotion(
       shades.map((shade, index) => ({ atMs: index * 50, image: frame(shade) })),
     );
@@ -28,6 +28,19 @@ describe("analyzeMotion", () => {
     expect(result.durationMs).toBeGreaterThanOrEqual(50);
     expect(result.frames[0]?.atMs).toBe(0);
     expect(result.frames[1]?.atMs).toBeLessThanOrEqual(34);
+  });
+
+  it("detects a fade that is too gradual to show between neighbouring frames", () => {
+    const fade = Array.from({ length: 60 }, (_, index) => ({
+      atMs: index * 33,
+      image: frame(Math.min(240, Math.max(0, index - 10) * 8)),
+    }));
+    const result = analyzeMotion(fade);
+    expect(result.changed).toBe(true);
+    expect(result.durationMs).toBeGreaterThan(850);
+    expect(result.durationMs).toBeLessThan(1100);
+    expect(result.settled).toBe(true);
+    expect(analyzeMotion(fade.slice(0, 35)).settled).toBe(false);
   });
 
   it("reports an instant change as one step", () => {

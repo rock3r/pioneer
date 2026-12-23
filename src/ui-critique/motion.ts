@@ -22,16 +22,20 @@ export interface MotionAnalysis {
 
 const CHANGE_THRESHOLD = 0.0005;
 const MAX_FRAMES = 12;
+/** Stillness this long at the end means the motion finished. */
+const SETTLED_MS = 150;
 const VIDEO_FPS = 30;
 const MAX_FRAME_GAP_MS = 1000 / VIDEO_FPS;
 
 export function analyzeMotion(input: readonly TimedFrame[]): MotionAnalysis {
   const steps: number[] = [];
-  for (let index = 1; index < input.length; index += 1) {
-    const before = input[index - 1];
-    const after = input[index];
-    if (before === undefined || after === undefined) continue;
-    if (imageDifference(before.image, after.image) > CHANGE_THRESHOLD) steps.push(index);
+  // Compare with the last frame that differed, so the small steps of a slow fade add up.
+  let reference = input[0];
+  for (const [index, frame] of input.entries()) {
+    if (reference === undefined) break;
+    if (imageDifference(reference.image, frame.image) <= CHANGE_THRESHOLD) continue;
+    steps.push(index);
+    reference = frame;
   }
   const first = steps[0];
   const last = steps.at(-1);
@@ -52,7 +56,7 @@ export function analyzeMotion(input: readonly TimedFrame[]): MotionAnalysis {
     changed: true,
     durationMs: Math.round((span.at(-1)?.atMs ?? start) - start),
     changedFrames: steps.length,
-    settled: last < input.length - 1,
+    settled: (input.at(-1)?.atMs ?? 0) - (input[last]?.atMs ?? 0) >= SETTLED_MS,
     frames,
   };
 }
