@@ -1,5 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { readdir } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { UiDriver } from "./driver.js";
 import { decodePng } from "./png.js";
@@ -101,4 +104,23 @@ describe.skipIf(chrome === undefined)("web driver", () => {
     expect(capture.notes.join(" ")).toContain("https://example.com");
     expect(capture.elements.some((entry) => entry.name === "Leave")).toBe(true);
   }, 20_000);
+
+  it.skipIf(process.platform === "win32")(
+    "leaves no process or profile behind",
+    async () => {
+      const { port } = server.address() as AddressInfo;
+      const profiles = async (): Promise<string[]> =>
+        (await readdir(tmpdir())).filter((name) => name.startsWith("pioneer-chrome-")).sort();
+      const before = await profiles();
+      const extra = await createWebDriver({ url: `http://127.0.0.1:${port}/` });
+      await extra.launch();
+      const [created] = (await profiles()).filter((name) => !before.includes(name));
+      expect(created).toBeDefined();
+      await extra.close();
+      const running = execFileSync("ps", ["-axww", "-o", "args="], { encoding: "utf8" });
+      expect(running).not.toContain(String(created));
+      expect(await profiles()).toEqual(before);
+    },
+    30_000,
+  );
 });

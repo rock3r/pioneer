@@ -374,6 +374,23 @@ function readElements(
   return elements;
 }
 
+/** Kills what is left of Chrome's process group and waits until it is gone. */
+async function stopRemaining(child: ChildProcess): Promise<void> {
+  if (child.pid === undefined) return;
+  if (process.platform === "win32") {
+    child.kill("SIGKILL");
+    return;
+  }
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      return;
+    }
+    await pause(50);
+  }
+}
+
 export async function createWebDriver(options: WebDriverOptions): Promise<UiDriver> {
   let target: URL;
   try {
@@ -416,6 +433,7 @@ export async function createWebDriver(options: WebDriverOptions): Promise<UiDriv
     {
       // On Linux, Chrome puts a socket directory in TMPDIR and leaves it behind when stopped.
       ...(process.platform === "linux" ? { env: { ...process.env, TMPDIR: profile } } : {}),
+      detached: process.platform !== "win32",
       shell: false,
       stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
     },
@@ -426,10 +444,9 @@ export async function createWebDriver(options: WebDriverOptions): Promise<UiDriv
   });
   const close = async (): Promise<void> => {
     child.kill();
-    if (!(await settledWithin(exited, 3000))) {
-      child.kill("SIGKILL");
-      await settledWithin(exited, 3000);
-    }
+    await settledWithin(exited, 3000);
+    // Helper processes can outlive the browser and write to the profile after it is removed.
+    await stopRemaining(child);
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
   try {

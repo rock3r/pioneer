@@ -151,7 +151,9 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
   /** False when either process is unknown, because the screen would go to a model provider. */
   const isTarget = (tree: unknown): boolean => appPid !== undefined && frontPid(tree) === appPid;
   const readTree = async (): Promise<unknown> => JSON.parse(await axe("describe-ui"));
-  const assertInApp = (): void => {
+  /** Reads the front process now, because the app can change while the model is thinking. */
+  const assertInApp = async (): Promise<void> => {
+    left = !isTarget(await readTree().catch(() => undefined));
     if (left) {
       throw new UiDriverError(
         "UI_CRITIQUE_APP_LEFT",
@@ -256,7 +258,7 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
       };
     },
     async tap(target, holdMs) {
-      assertInApp();
+      await assertInApp();
       await axe(
         "tap",
         "-x",
@@ -267,13 +269,13 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
       );
     },
     async type(value) {
-      assertInApp();
+      await assertInApp();
       // A leading dash would otherwise be read as an option.
       if (value.startsWith("-")) throw unsupported("typing text that starts with a dash");
       await axe("type", value);
     },
     async key(key) {
-      assertInApp();
+      await assertInApp();
       const code = KEYCODES.get(key);
       if (code === undefined) throw unsupported(`the ${key} key`);
       await axe("key", code);
@@ -288,7 +290,7 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
       );
     },
     async swipe(from, to, durationMs) {
-      assertInApp();
+      await assertInApp();
       await axe(
         "swipe",
         "--start-x",
@@ -304,7 +306,7 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
       );
     },
     async back() {
-      assertInApp();
+      await assertInApp();
       await axe("gesture", "swipe-from-left-edge");
     },
     async configure(environment) {
@@ -323,7 +325,7 @@ export async function createIosDriver(options: IosDriverOptions): Promise<UiDriv
     },
     async record(action) {
       if (physical) throw unsupported("motion recording");
-      assertInApp();
+      await assertInApp();
       return await withDirectory(async (directory) => {
         const video = path.join(directory, "motion.mov");
         let running = true;

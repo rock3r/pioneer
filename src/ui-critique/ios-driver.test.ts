@@ -67,6 +67,42 @@ describe("iOS driver", () => {
     expect(capture.elements).toHaveLength(1);
   }, 30_000);
 
+  it("checks the front process again before each input", async () => {
+    let front = 42;
+    const sent: string[] = [];
+    const run: CommandRunner = async (_executable, args) => {
+      if (args.includes("list"))
+        return Buffer.from(
+          JSON.stringify({ devices: { r: [{ udid: "U", name: "iPhone", state: "Booted" }] } }),
+        );
+      if (args.includes("launch")) return Buffer.from("app.test: 42\n");
+      if (args[0] === "describe-ui")
+        return Buffer.from(JSON.stringify([{ ...TREE[0], pid: front }]));
+      if (args.includes("screenshot")) await writeFile(String(args.at(-1)), "png");
+      if (["tap", "type", "key", "swipe", "gesture"].includes(String(args[0])))
+        sent.push(String(args[0]));
+      return Buffer.from("");
+    };
+    const driver = await createIosDriver({ udid: "U", bundleId: "app.test", run });
+    await driver.launch();
+    expect((await driver.capture()).outsideApp).toBe(false);
+    front = 7;
+    const point = { x: 5, y: 5 };
+    for (const input of [
+      () => driver.tap({ point }),
+      () => driver.type("x"),
+      () => driver.key("enter"),
+      () => driver.swipe(point, point, 100),
+      () => driver.back(),
+    ]) {
+      await expect(input()).rejects.toThrow(/UI_CRITIQUE_APP_LEFT/);
+    }
+    expect(sent).toEqual([]);
+    front = 42;
+    await driver.tap({ point });
+    expect(sent).toEqual(["tap"]);
+  }, 30_000);
+
   it("discards a recording when another app appears and leaves again", async () => {
     let front = 42;
     let recorded = false;
