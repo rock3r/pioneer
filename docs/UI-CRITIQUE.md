@@ -53,7 +53,7 @@ To support another kind of target, implement `UiDriver` and add it to `target.ts
 | Motion recording | Yes | Yes | Simulator | Yes | Yes |
 | Seats at once | 3 | 1 | 1 | 1 | 1 |
 
-Android and iOS drivers record each setting before they change it and restore it when the seat ends. They relaunch the app between seats and keep its data, so one seat can see what another created. If a setting cannot be restored, Pioneer retries, then stops using that device for the rest of the run. A controller that is killed outright cannot restore settings.
+Android and iOS drivers record each setting before they change it and restore it when the seat ends. They relaunch the app between seats and keep its data, so one seat can see what another created. If a setting cannot be restored, Pioneer retries, then stops using that device for the rest of the run. A macOS window size is different: it does not affect the next seat. If a resized window cannot be opened again, the report names it in a warning and the run continues. A controller that is killed outright cannot restore settings.
 
 Reviewers cannot answer iOS permission alerts, because iOS attributes them to the system and not to the app. Grant what the app needs first, for example with `xcrun simctl privacy booted grant location com.example.App`.
 
@@ -65,7 +65,7 @@ The helper presses controls through Accessibility actions, moves sliders and scr
 
 The app must stay on the visible desktop. If the operator switches to another desktop or a full-screen app, reviewers cannot see the window until they return or relaunch it.
 
-When no window is open, Pioneer presses the app's menu bar item. The item must be visible: a full menu bar or a menu bar manager hides new items, and macOS then reports nothing to press. A launch argument that opens the same content in a window avoids that. Menu bar items and the app's own menu commands are listed as elements, but they are not in the picture. Clear parts of a window appear mid-gray in captures. macOS ignores an appearance override for one app, so reviewers can check dark mode only if the app has its own setting.
+When no window is open, Pioneer presses the app's menu bar item. The item must be visible: a full menu bar or a menu bar manager hides new items, and macOS then reports nothing to press. A launch argument that opens the same content in a window avoids that. Menu bar items and the app's own menu commands are listed as elements, but they are not in the picture. Clear parts of a window appear mid-gray in captures. An open menu is captured by itself, with its items as elements. macOS ignores an appearance override for one app, so reviewers can check dark mode only if the app has its own setting.
 
 Compose Desktop support covers Compose Desktop and Swing-hosted Compose. Spectre sends synthetic events inside the app, so the pointer and keyboard stay with the user. Pioneer refuses an app that takes real input unless the caller passes `--allow-real-input`. The app's windows still open on the current desktop. Spectre plans [off-screen desktops](https://github.com/rock3r/spectre/issues/736) and [apps outside Compose](https://github.com/rock3r/spectre/issues/681). Both belong in `spectre-driver.ts` when they ship.
 
