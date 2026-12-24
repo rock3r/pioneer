@@ -4,7 +4,7 @@ All notable user-facing changes are recorded here. The project follows semantic 
 
 ## Unreleased
 
-- `pioneer ui-critique` runs a design panel against a running website, Android app, iOS app, or Compose Desktop app. Six seats operate the app independently from sandboxed Pi actors. A design director then checks their findings in the app and returns prioritized changes with acceptance checks. `--previous` tests an earlier critique's issues again. It runs on macOS and Linux and needs a model with image input. The plugin adds a `ui-critique` skill. [UI critique](docs/UI-CRITIQUE.md)
+- `pioneer ui-critique` runs a design panel against a running website, Android app, iOS app, native macOS app, or Compose Desktop app. Six seats operate the app independently from sandboxed Pi actors. A design director then checks their findings in the app and returns prioritized changes with acceptance checks. `--previous` tests an earlier critique's issues again. It runs on macOS and Linux and needs a model with image input. The plugin adds a `ui-critique` skill. [UI critique](docs/UI-CRITIQUE.md)
 
 ## 0.7.0 - 2026-12-22
 

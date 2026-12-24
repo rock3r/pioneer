@@ -1,6 +1,6 @@
 ---
 name: ui-critique
-description: Critique the interface of a running app or website with a panel of independent AI designers and users who operate it. Use when the user asks for a design critique, UI or UX review, usability feedback, or polish pass on a web, Android, iOS, or Compose Desktop app, or when you have built or changed a UI and need to check the result before calling it done. Not for code review.
+description: Critique the interface of a running app or website with a panel of independent AI designers and users who operate it. Use when the user asks for a design critique, UI or UX review, usability feedback, or polish pass on a web, Android, iOS, macOS, or Compose Desktop app, or when you have built or changed a UI and need to check the result before calling it done. Not for code review.
 license: UEL-1.0
 ---
 
@@ -19,9 +19,12 @@ license: UEL-1.0
 | `http://localhost:3000` | Chrome or Chromium |
 | `android:PACKAGE[@SERIAL]` | `adb` and the installed app. The `android` CLI is used when present. |
 | `ios:BUNDLE_ID[@UDID]` | Xcode, [AXe](https://github.com/cameroncooke/AXe) and the installed app |
+| `macos:BUNDLE_ID` or `macos:/absolute/Name.app` | Xcode or its command line tools, plus Accessibility and Screen Recording permission for the terminal app |
 | `desktop:PID` or `desktop:/absolute/launcher` | [Spectre](https://github.com/rock3r/spectre) and a Compose Desktop app |
 
-Motion recording on Android, iOS and desktop also needs `ffmpeg`.
+Motion recording on Android, iOS, macOS and desktop also needs `ffmpeg`.
+
+On macOS, Pioneer opens a second copy of the app that shares preferences and data with the user's copy. Pass launch arguments with `--app-arg`, for example one that turns on demo data. A menu bar item must be visible. If it is hidden, ask the user to show it, or use a launch argument that opens the content in a window.
 
 Ask the user before you use a physical device, `--allow-real-input`, or an app signed in to a real account. Reviewers act on whatever the app can reach, and screenshots go to the model provider. Prefer an emulator or simulator with test data.
 

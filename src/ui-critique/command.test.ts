@@ -85,3 +85,11 @@ describe("exit codes", () => {
     expect(critiqueExitCode({ status: "incomplete", verdict: null })).toBe(3);
   });
 });
+
+it("accepts launch arguments that start with a dash", () => {
+  const parsed = parseCritiqueArgs([
+    ...["--target", "macos:app.test", "--model", "a/b"],
+    ...["--app-arg", "--demo", "--app-arg", "-Size"],
+  ]);
+  expect(parsed.appArguments).toEqual(["--demo", "-Size"]);
+});

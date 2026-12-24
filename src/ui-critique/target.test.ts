@@ -16,18 +16,26 @@ describe("UI critique targets", () => {
     ],
     ["ios:com.example.App@ABC-1", { kind: "ios", app: "com.example.App", device: "ABC-1" }],
     ["http://localhost:3000/a@b", { kind: "web", url: "http://localhost:3000/a@b" }],
+    ["macos:com.example.App", { kind: "macos", app: "com.example.App" }],
+    ["macos:/tmp/My App.app", { kind: "macos", app: "/tmp/My App.app" }],
     ["desktop:4312", { kind: "desktop", pid: 4312 }],
     ["desktop:/opt/demo/run", { kind: "desktop", command: "/opt/demo/run" }],
   ])("parses %s", (text, expected) => {
     expect(parseTarget(text)).toEqual(expected);
   });
 
-  it.each(["", "android:", "android:-x", "ios:", "desktop:run", "desktop:0", "ftp://x"])(
-    "rejects %j",
-    (text) => {
-      expect(() => parseTarget(text)).toThrow(/UI_CRITIQUE_TARGET_INVALID/);
-    },
-  );
+  it.each([
+    "",
+    "android:",
+    "android:-x",
+    "ios:",
+    "macos:/tmp/run",
+    "desktop:run",
+    "desktop:0",
+    "ftp://x",
+  ])("rejects %j", (text) => {
+    expect(() => parseTarget(text)).toThrow(/UI_CRITIQUE_TARGET_INVALID/);
+  });
 
   it("picks the only emulator and never a physical device", async () => {
     const both = "List of devices attached\nR5CX\tdevice\nemulator-5554\tdevice\n";

@@ -11,6 +11,7 @@ Start the build you want judged and fill it with test data. Reviewers can press 
 | Website | Chrome or Chromium | `http://localhost:3000` |
 | Android | `adb`, a running emulator, `ffmpeg`, and ideally the [`android` CLI](https://developer.android.com/tools/agents/android-cli) | `android:com.example.app` |
 | iOS | Xcode, a booted simulator, [AXe](https://github.com/cameroncooke/AXe), `ffmpeg` | `ios:com.example.App` |
+| Native macOS | Xcode or its command line tools, `ffmpeg` | `macos:com.example.App` or `macos:/path/to/Name.app` |
 | Compose Desktop | [Spectre](https://github.com/rock3r/spectre), `ffmpeg` | `desktop:/absolute/path/to/launcher` |
 
 Check what Pioneer can see:
@@ -20,6 +21,16 @@ pioneer ui-critique targets
 ```
 
 To use a physical phone, add its serial or UDID: `android:com.example.app@SERIAL`. Leave the phone alone during the run. Before an iOS run, grant the permissions the app asks for, because reviewers cannot answer those alerts.
+
+### Mac apps
+
+Pioneer opens its own copy of the app in the background, so you can keep working on the same desktop. Do not switch to another desktop or a full-screen app during the run. That copy shares its settings and data with yours, so turn on test data first. If the app has a launch argument for that, pass it with `--app-arg`:
+
+```bash
+pioneer ui-critique --target macos:/path/to/Name.app --app-arg --demo --model provider/model
+```
+
+Give your terminal app the Accessibility and Screen Recording permissions in System Settings, then restart it. A menu bar app needs its item to be visible. If a menu bar manager hides new items, show the item first or have the app open its content in a window.
 
 ## Run a critique
 
@@ -56,4 +67,4 @@ The new report starts with the state of each earlier issue.
 - **Exit code 3** means a reviewer or the decision is missing. The report names it. A slow model may need `--timeout-minutes 30`.
 - **`UI_CRITIQUE_MODEL_BLIND`** means the model cannot see images. Choose another one.
 - **`UI_CRITIQUE_RESTORE_FAILED`** names device settings that Pioneer changed and could not put back.
-- **`UI_CRITIQUE_REAL_INPUT`** means the desktop app takes over your mouse and keyboard. Pass `--allow-real-input` if you accept that.
+- **`UI_CRITIQUE_REAL_INPUT`** means a Compose Desktop app takes over your mouse and keyboard. Pass `--allow-real-input` if you accept that.

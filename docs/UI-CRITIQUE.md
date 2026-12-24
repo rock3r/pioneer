@@ -26,7 +26,8 @@ The format follows [clanker-uxr-panel](https://github.com/rock3r/clanker-uxr-pan
 | Module | Responsibility |
 | --- | --- |
 | `driver.ts` | The interface every target implements, in logical units |
-| `web-driver.ts`, `android-driver.ts`, `ios-driver.ts`, `spectre-driver.ts` | One target each: Chrome DevTools Protocol over pipes, `adb`, `simctl` with AXe, and the Spectre CLI |
+| `web-driver.ts`, `android-driver.ts`, `ios-driver.ts`, `macos-driver.ts`, `spectre-driver.ts` | One target each: Chrome DevTools Protocol over pipes, `adb`, `simctl` with AXe, a Swift helper, and the Spectre CLI |
+| `macos-helper.swift` | Reads, presses and captures one macOS app. Compiled when a seat starts |
 | `target.ts` | Parses targets, selects devices and builds drivers |
 | `png.ts`, `motion.ts` | Decode, scale and crop captures; measure transitions |
 | `session.ts` | Executes tool calls for one seat, keeps evidence and enforces budgets |
@@ -42,15 +43,15 @@ To support another kind of target, implement `UiDriver` and add it to `target.ts
 
 ## Targets
 
-| | Web | Android | iOS | Desktop |
-| --- | --- | --- | --- | --- |
-| Elements | Accessibility tree, computed type and contrast | `android layout`, or `uiautomator` | AXe | Compose semantics through Spectre |
-| Appearance | Yes | Yes | Simulator | Through the app |
-| Text size | Browser zoom | Font scale | Simulator | Through the app |
-| Window size | 390, 820 and 1440 px wide | Emulator | Through another simulator | No |
-| Reduced motion | Yes | Yes | No | No |
-| Motion recording | Yes | Yes | Simulator | Yes |
-| Seats at once | 3 | 1 | 1 | 1 |
+| | Web | Android | iOS | Native macOS | Compose Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Elements | Accessibility tree, computed type and contrast | `android layout`, or `uiautomator` | AXe | Accessibility | Compose semantics through Spectre |
+| Appearance | Yes | Yes | Simulator | Through the app | Through the app |
+| Text size | Browser zoom | Font scale | Simulator | Through the app | Through the app |
+| Window size | 390, 820 and 1440 px wide | Emulator | Through another simulator | Resizable windows: 640, 1000 and 1440 pt wide | No |
+| Reduced motion | Yes | Yes | No | No | No |
+| Motion recording | Yes | Yes | Simulator | Yes | Yes |
+| Seats at once | 3 | 1 | 1 | 1 | 1 |
 
 Android and iOS drivers record each setting before they change it and restore it when the seat ends. They relaunch the app between seats and keep its data, so one seat can see what another created. If a setting cannot be restored, Pioneer retries, then stops using that device for the rest of the run. A controller that is killed outright cannot restore settings.
 
@@ -58,7 +59,15 @@ Reviewers cannot answer iOS permission alerts, because iOS attributes them to th
 
 When Google's [`android` CLI](https://developer.android.com/tools/agents/android-cli) is on `PATH`, Pioneer reads the screen with `android layout`. It names the owner of every window, works while the screen animates and separates the keyboard from the app. It also types text outside ASCII, which replaces the field's content. The CLI installs a small helper app, `com.android.cli.interact.instrumentation`, on the device and leaves it there. Only one UI automation client can run at a time, so Pioneer stops the helper before it falls back to `uiautomator` and when a seat ends. Screenshots, taps by coordinate, settings and recording use `adb`, because CLI screenshots are slower, and its `input` command targets elements by selector and cannot tap a coordinate or change settings.
 
-Desktop support covers Compose Desktop and Swing-hosted Compose. Spectre sends synthetic events inside the app, so the pointer and keyboard stay with the user. Pioneer refuses an app that takes real input unless the caller passes `--allow-real-input`. The app's windows still open on the current desktop. Spectre plans [off-screen desktops](https://github.com/rock3r/spectre/issues/736) and [apps outside Compose](https://github.com/rock3r/spectre/issues/681). Both belong in `spectre-driver.ts` when they ship.
+Native macOS support covers SwiftUI and AppKit apps, including apps that live in the menu bar. Pioneer compiles `macos-helper.swift` with the installed Swift compiler, opens a new copy of the app in the background and quits it when the seat ends. The operator's own copy keeps running, but both copies share preferences and stored data. The terminal app needs the Accessibility and Screen Recording permissions.
+
+The helper presses controls through Accessibility actions, moves sliders and scroll bars by value and posts keys to the process, so the pointer and keyboard focus stay with the operator. macOS does not deliver posted mouse events to a background window. Clicking a view that has no accessibility action, dragging, and press-and-hold therefore need `--allow-real-input`, which brings the app to the front and moves the pointer. Hover, secondary click and shortcuts cannot be tested.
+
+The app must stay on the visible desktop. If the operator switches to another desktop or a full-screen app, reviewers cannot see the window until they return or relaunch it.
+
+When no window is open, Pioneer presses the app's menu bar item. The item must be visible: a full menu bar or a menu bar manager hides new items, and macOS then reports nothing to press. A launch argument that opens the same content in a window avoids that. Menu bar items and the app's own menu commands are listed as elements, but they are not in the picture. macOS ignores an appearance override for one app, so reviewers can check dark mode only if the app has its own setting.
+
+Compose Desktop support covers Compose Desktop and Swing-hosted Compose. Spectre sends synthetic events inside the app, so the pointer and keyboard stay with the user. Pioneer refuses an app that takes real input unless the caller passes `--allow-real-input`. The app's windows still open on the current desktop. Spectre plans [off-screen desktops](https://github.com/rock3r/spectre/issues/736) and [apps outside Compose](https://github.com/rock3r/spectre/issues/681). Both belong in `spectre-driver.ts` when they ship.
 
 Measured motion includes any loading that the action starts. Recordings last until shortly after the action ends. They show duration and staging. They cannot show dropped frames or touch latency.
 

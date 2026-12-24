@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import path from "node:path";
 import type { TimedFrame } from "./motion.js";
 
 export type UiPlatform = "android" | "ios" | "web" | "macos" | "windows" | "gnome" | "kde";
@@ -127,7 +128,7 @@ export const runCommand: CommandRunner = async (executable, args, options = {}) 
             missing ? "UI_CRITIQUE_TOOL_MISSING" : "UI_CRITIQUE_TOOL_FAILED",
             missing
               ? `${executable} is not installed or not on PATH`
-              : `${executable} ${args[0] ?? ""} failed${detail ? `: ${detail}` : ""}`,
+              : `${path.basename(executable)} ${args[0] ?? ""} failed${detail ? `: ${detail}` : ""}`,
           ),
         );
       },
