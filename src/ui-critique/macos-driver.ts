@@ -178,7 +178,8 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
   let app: { readonly pid: number; readonly bundle: string } | undefined;
   let frame: UiElement["bounds"] = NOWHERE;
   let elements: readonly UiElement[] = [];
-  let originalSize: { readonly width: number; readonly height: number } | undefined;
+  /** Sizes to restore, by window. */
+  const originalSizes = new Map<string, UiElement["bounds"]>();
   let recordings = 0;
   let failedRestores = 0;
 
@@ -236,6 +237,21 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
         part.split("="),
       ),
     );
+  };
+
+  const restoreSizes = async (): Promise<void> => {
+    for (const [window, { width, height }] of originalSizes) {
+      await send(
+        "resize",
+        "--window",
+        window,
+        "--width",
+        String(width),
+        "--height",
+        String(height),
+      );
+      originalSizes.delete(window);
+    }
   };
 
   const driver: UiDriver = {
@@ -418,10 +434,9 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
         // macOS ignores a per-app override, and the system setting would change every app.
         throw unsupported("changing the appearance; use the app's own settings");
       }
-      if (environment.viewport !== undefined) {
-        const size =
-          environment.viewport === "default" ? originalSize : VIEWPORT_SIZES[environment.viewport];
-        if (size === undefined) return;
+      if (environment.viewport === "default") await restoreSizes();
+      else if (environment.viewport !== undefined) {
+        const size = VIEWPORT_SIZES[environment.viewport];
         const resized = await send(
           "resize",
           "--width",
@@ -429,8 +444,8 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
           "--height",
           String(size.height),
         );
-        // The front window can be a popover or Settings, so its size is not the one to restore.
-        originalSize ??= rectangle(resized.previous);
+        const window = String(resized.window);
+        if (!originalSizes.has(window)) originalSizes.set(window, rectangle(resized.previous));
       }
     },
     async record(action) {
@@ -455,12 +470,11 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
     },
     async close() {
       // Apps remember their window size, and the operator's own copy shares that memory.
-      if (originalSize !== undefined) {
+      if (originalSizes.size > 0) {
         try {
           // The resized window may be closed by now. A new launch opens it again.
           if (app === undefined || failedRestores > 0) await driver.launch();
-          await driver.configure({ viewport: "default" });
-          originalSize = undefined;
+          await restoreSizes();
         } catch (error) {
           failedRestores += 1;
           // The runner closes again after this error, so the helper stays until the last attempt.

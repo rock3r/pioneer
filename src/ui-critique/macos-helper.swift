@@ -415,9 +415,16 @@ func slide() async throws {
   try emit([:])
 }
 
+/// Identifies a window across launches.
+func windowName(_ window: AXUIElement) -> String {
+  let identifier = string(window, "AXIdentifier")
+  return identifier.isEmpty ? string(window, "AXTitle") : identifier
+}
+
 func resize() async throws {
   let target = try Target()
-  guard let window = elements(target.ax, "AXWindows").first(where: { string($0, "AXSubrole") == "AXStandardWindow" && settable($0, "AXSize") }) else {
+  let wanted = option("window")
+  guard let window = elements(target.ax, "AXWindows").first(where: { string($0, "AXSubrole") == "AXStandardWindow" && settable($0, "AXSize") && (wanted == nil || windowName($0) == wanted) }) else {
     throw Failure(message: "The app has no window that can be resized")
   }
   let previous = frame(window)
@@ -425,7 +432,7 @@ func resize() async throws {
   guard let value = AXValueCreate(.cgSize, &size) else { throw Failure(message: "The size is invalid") }
   try assign(window, "AXSize", value)
   await wait(300)
-  try emit(["previous": json(previous)])
+  try emit(["previous": json(previous), "window": windowName(window)])
 }
 
 /// Uses the person's real pointer. Pioneer calls it only after they allow that.

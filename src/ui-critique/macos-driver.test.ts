@@ -120,7 +120,7 @@ describe("macOS driver", () => {
   it("passes launch arguments, moves sliders by value and restores the window size", async () => {
     const { calls, run } = fake({
       launch: () => launched,
-      resize: () => ({ previous: { x: 0, y: 0, width: 520, height: 420 } }),
+      resize: () => ({ window: "main", previous: { x: 0, y: 0, width: 520, height: 420 } }),
       capture: () => ({
         windows: 1,
         frame,
@@ -136,7 +136,9 @@ describe("macOS driver", () => {
     await driver.configure({ viewport: "compact" });
     expect(calls).toContain("launch --app app.test -- --demo");
     await driver.close();
-    expect(calls.at(-2)).toContain("resize --pid 7 --bundle app.test --width 520 --height 420");
+    expect(calls.at(-2)).toContain(
+      "resize --pid 7 --bundle app.test --window main --width 520 --height 420",
+    );
   }, 10_000);
 
   it("reports a window size it cannot restore and reopens the app to try again", async () => {
@@ -147,7 +149,7 @@ describe("macOS driver", () => {
       resize: () => {
         resizes += 1;
         if (resizes === 2) throw new Error("no window");
-        return { previous: { x: 0, y: 0, width: 520, height: 420 } };
+        return { window: "main", previous: { x: 0, y: 0, width: 520, height: 420 } };
       },
     });
     const driver = await createMacosDriver({ app: "app.test", run });
@@ -158,5 +160,24 @@ describe("macOS driver", () => {
     expect(calls.filter((call) => call.startsWith("launch"))).toHaveLength(2);
     expect(calls.at(-2)).toContain("--width 520 --height 420");
     expect(calls.at(-1)).toMatch(/^quit/);
+  }, 10_000);
+
+  it("restores each window to its own size", async () => {
+    const names = ["main", "log"];
+    const { calls, run } = fake({
+      launch: () => launched,
+      resize: (args) => {
+        const window = args.includes("--window") ? "" : names.shift();
+        const width = window === "main" ? 520 : 300;
+        return { window, previous: { x: 0, y: 0, width, height: 200 } };
+      },
+    });
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await driver.launch();
+    await driver.configure({ viewport: "compact" });
+    await driver.configure({ viewport: "medium" });
+    await driver.close();
+    expect(calls.at(-3)).toContain("--window main --width 520 --height 200");
+    expect(calls.at(-2)).toContain("--window log --width 300 --height 200");
   }, 10_000);
 });
