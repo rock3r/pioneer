@@ -159,8 +159,10 @@ describe("critique session", () => {
   it("requires real use of the app and returns contract errors for repair", async () => {
     const { driver } = fakeDriver();
     let accepted: unknown;
+    const steps: object[] = [];
     const { session: subject } = await session(driver, {
       minimumCaptures: 2,
+      onStep: (step) => steps.push(step),
       submit: (value) => {
         if (value.ok !== true) throw new Error("ok must be true");
         accepted = value;
@@ -172,6 +174,10 @@ describe("critique session", () => {
     expect((await subject.call("submit", { ok: false })).text).toContain("ok must be true");
     expect((await subject.call("submit", { ok: true })).isError).toBe(false);
     expect(accepted).toEqual({ ok: true });
+    expect(steps).toContainEqual(
+      expect.objectContaining({ tool: "submit", ok: false, error: "ok must be true" }),
+    );
+    expect(steps.at(-1)).not.toHaveProperty("error");
     expect((await subject.call("look", {})).isError).toBe(true);
   });
 });

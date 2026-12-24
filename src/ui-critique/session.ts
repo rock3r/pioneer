@@ -55,6 +55,8 @@ export interface CritiqueSessionOptions {
     readonly ok: boolean;
     readonly elapsedMs: number;
     readonly evidence?: string;
+    /** Why the call failed or the submission was refused, as the model was told. */
+    readonly error?: string;
   }) => void;
 }
 
@@ -64,6 +66,8 @@ const MOTION_EDGES = [2600, 1800, 1280] as const;
 const PREFERRED_IMAGE_BYTES = 450 * 1024;
 const MAXIMUM_ELEMENTS = 160;
 const MAXIMUM_TEXT_BYTES = 24 * 1024;
+/** Room for a refused submission to list each of its problems. */
+const MAXIMUM_ERROR_BYTES = 4 * 1024;
 const MATERIAL_BYTES = 96 * 1024;
 /** Pi repeats each tool image about four times in its RPC stream, which is capped at 64 MiB. */
 const DEFAULT_IMAGE_BYTES = 9 * 1024 * 1024;
@@ -111,7 +115,10 @@ export class CritiqueSession {
       result = await this.dispatch(tool, args);
     } catch (error) {
       result = {
-        text: boundedText(error instanceof Error ? error.message : String(error), 2000),
+        text: boundedText(
+          error instanceof Error ? error.message : String(error),
+          MAXIMUM_ERROR_BYTES,
+        ),
         isError: true,
       };
     }
@@ -121,6 +128,7 @@ export class CritiqueSession {
       ok: !result.isError,
       elapsedMs: Date.now() - started,
       ...(latest === undefined ? {} : { evidence: latest }),
+      ...(result.isError ? { error: result.text } : {}),
     });
     return result;
   }

@@ -15,9 +15,9 @@ flowchart LR
 ```
 
 1. Each reviewer seat gets a fresh launch of the app, a persona and the device tools. It works alone.
-2. A seat submits findings through a tool. The controller checks the shape, the cited captures and the guideline IDs. A refused submission returns the reason, so the model can repair it.
+2. A seat submits findings through a tool. The controller checks the shape, the cited captures and the guideline IDs. A refused submission returns every problem at once, so the model can repair it in one try. The tool schemas state the length limits.
 3. The director gets all findings and its own launch of the app. It must place every finding in an issue or reject it with a reason. A must-fix needs the director's own confirmation, and the number of must-fix issues is limited.
-4. The controller writes `result.json`, `report.md`, `work-log.jsonl` and `evidence/`.
+4. The controller writes `result.json`, `report.md`, `work-log.jsonl` and `evidence/`. The work log records each tool call. A failed call or a refused submission includes the message that the model received.
 
 The format follows [clanker-uxr-panel](https://github.com/rock3r/clanker-uxr-panel-plugin): blind first reviews, evidence checks, root causes before leaf symptoms and a hard must-fix limit. It leaves out the cross-critique and the debate rounds. The director's live check replaces them.
 

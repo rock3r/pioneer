@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  DIRECTION_SCHEMA,
   type DirectionRules,
   parseDirection,
   parsePreviousCritique,
   parseReview,
+  REVIEW_SCHEMA,
 } from "./contract.js";
 
 const GUIDELINES = new Set(["ios.reach"]);
@@ -129,6 +131,81 @@ describe("director contract", () => {
       recheck: [{ issueId: "ab12-01", status: "fixed", evidence: [], note: "Moved." }],
     };
     expect(() => parseDirection(unseen, again)).toThrow(/evidence/);
+  });
+});
+
+function refusal(parse: () => unknown): string {
+  try {
+    parse();
+  } catch (error) {
+    return String(error);
+  }
+  throw new Error("the submission was accepted");
+}
+
+describe("refused submissions", () => {
+  it("lists every problem in a review, with the limit or the allowed values", () => {
+    const message = refusal(() =>
+      parseReview(
+        {
+          ...review,
+          summary: "x".repeat(1201),
+          scores: { ...scores, visual: 9 },
+          findings: [
+            { ...finding, severity: "huge", evidence: ["visual-08", "visual-09"] },
+            { ...finding, impact: "" },
+            "not a finding",
+          ],
+        },
+        new Set(["visual-01"]),
+        GUIDELINES,
+      ),
+    );
+    expect(message).toMatch(/6 problems/);
+    expect(message).toMatch(/review\.summary has 1201 characters.*1200/);
+    expect(message).toMatch(/scores\.visual.*1 to 5, or null/);
+    expect(message).toMatch(/findings\[0\]\.severity.*blocker, major, minor, polish/);
+    expect(message).toMatch(/findings\[0\]\.evidence.*visual-08, visual-09/);
+    expect(message).toMatch(/findings\[1\]\.impact/);
+    expect(message).toMatch(/findings\[2\] must be an object/);
+  });
+
+  it("lists candidate, priority and field problems of a decision together", () => {
+    const message = refusal(() =>
+      parseDirection(
+        {
+          ...direction,
+          thesis: "",
+          issues: [{ ...issue, confidence: "plausible", candidates: ["visual-f9"] }],
+        },
+        rules,
+      ),
+    );
+    expect(message).toMatch(/direction\.thesis/);
+    expect(message).toMatch(/confirmed/);
+    expect(message).toMatch(/unknown candidate visual-f9/);
+    expect(message).toMatch(/neither in an issue nor rejected: visual-f1/);
+  });
+
+  it("does not blame missing candidates on a list it could not read", () => {
+    const broken = { ...direction, issues: [{ ...issue, candidates: "visual-f1" }] };
+    const message = refusal(() => parseDirection(broken, rules));
+    expect(message).toMatch(/issues\[0\]\.candidates must be a list/);
+    expect(message).not.toMatch(/neither/);
+  });
+
+  it("keeps the reply short when almost everything is wrong", () => {
+    const findings = Array.from({ length: 500 }, () => ({}));
+    const message = refusal(() => parseReview({ ...review, findings }, new Set(), GUIDELINES));
+    expect(message.split("\n").length).toBeLessThan(35);
+    expect(message).toMatch(/500 entries.*12/);
+    expect(message).toMatch(/more/);
+  });
+
+  it("tells models the limits before they submit", () => {
+    expect(JSON.stringify(REVIEW_SCHEMA)).toMatch(/At most 900 characters/);
+    expect(JSON.stringify(REVIEW_SCHEMA)).toMatch(/At most 12 entries/);
+    expect(JSON.stringify(DIRECTION_SCHEMA)).toMatch(/At most 1200 characters/);
   });
 });
 
