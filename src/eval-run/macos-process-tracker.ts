@@ -12,7 +12,7 @@ export interface MacosEvalProcess {
 
 export interface MacosEvalProcessOperations {
   readonly userId: number;
-  /** `required` marks a read that fails the run, so it waits longer than a repeated sample. */
+  /** `required` marks a read that fails the run, so it waits longer than a sample and tries again. */
   readProcesses(
     pids?: readonly number[],
     required?: boolean,
@@ -27,8 +27,9 @@ const PS_ROW =
 const MAX_INSPECTED_PIDS = 128;
 /** Samples repeat, so a slow one is dropped instead of blocking the controller. */
 const SAMPLE_TIMEOUT_MS = 250;
-/** On a busy Mac, one `ps` call can take more than a second. */
-const REQUIRED_TIMEOUT_MS = 5000;
+/** On a busy Mac, a `ps` call sometimes hangs for seconds while the next one returns at once. */
+const REQUIRED_TIMEOUT_MS = 1500;
+const REQUIRED_ATTEMPTS = 4;
 
 function readSystemProcessMetadata(
   executable: string,
@@ -46,6 +47,15 @@ function readSystemProcessMetadata(
   if (result.error !== undefined) return undefined;
   if (result.status === 0) return result.stdout;
   if (allowEmpty && result.status === 1 && result.stderr.length === 0) return result.stdout;
+  return undefined;
+}
+
+/** Repeats a read that failed, up to a number of attempts. */
+export function firstDefined<T>(read: () => T | undefined, attempts: number): T | undefined {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const value = read();
+    if (value !== undefined) return value;
+  }
   return undefined;
 }
 
@@ -104,12 +114,14 @@ export const nativeMacosEvalProcessOperations: MacosEvalProcessOperations = {
   userId: process.geteuid?.() ?? -1,
   readProcesses(pids, required = false) {
     const args = pids === undefined ? ["-axo", PS_FORMAT] : ["-o", PS_FORMAT, "-p", pids.join(",")];
-    const output = readSystemProcessMetadata(
-      "/bin/ps",
-      args,
-      pids !== undefined,
-      required ? REQUIRED_TIMEOUT_MS : SAMPLE_TIMEOUT_MS,
-    );
+    const read = (): string | undefined =>
+      readSystemProcessMetadata(
+        "/bin/ps",
+        args,
+        pids !== undefined,
+        required ? REQUIRED_TIMEOUT_MS : SAMPLE_TIMEOUT_MS,
+      );
+    const output = required ? firstDefined(read, REQUIRED_ATTEMPTS) : read();
     const processes = output === undefined ? undefined : parseMacosProcessTable(output);
     return pids === undefined && processes?.length === 0 ? undefined : processes;
   },

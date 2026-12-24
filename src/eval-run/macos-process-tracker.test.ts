@@ -1,6 +1,7 @@
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+  firstDefined,
   type MacosEvalProcess,
   MacosEvalProcessTracker,
   parseMacosProcessTable,
@@ -47,6 +48,18 @@ function createTracker(initial: MacosEvalProcess[] = [], launch: MacosEvalProces
     },
   };
 }
+
+describe("required process table reads", () => {
+  it("tries again after a read that hung, then gives up", () => {
+    const recovers = vi.fn().mockReturnValueOnce(undefined).mockReturnValue("table");
+    expect(firstDefined(recovers, 4)).toBe("table");
+    expect(recovers).toHaveBeenCalledTimes(2);
+
+    const hangs = vi.fn(() => undefined);
+    expect(firstDefined(hangs, 4)).toBeUndefined();
+    expect(hangs).toHaveBeenCalledTimes(4);
+  });
+});
 
 describe("macOS eval process tracking", () => {
   it("waits longer for the read that identifies the actor than for repeated samples", () => {
