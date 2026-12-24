@@ -295,18 +295,13 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
     async capture() {
       const file = path.join(directory, "screen.png");
       let screen = await send("capture", "--out", file);
-      // The window can be missing for a moment, for example while the operator changes desktops.
-      for (let wait = 0; wait < 5 && screen.windows === 0 && screen.elsewhere === true; wait += 1) {
-        await pause(1000);
-        screen = await send("capture", "--out", file);
-      }
       const notes: string[] = [];
       if (screen.windows === 0) {
         if (!isRecord(screen.statusItem)) {
           throw new UiDriverError(
             "UI_CRITIQUE_TARGET_UNAVAILABLE",
             screen.elsewhere === true
-              ? "The app's window is closed, minimized or on another desktop. Relaunch the app."
+              ? "The app's window is closed, minimized or on another desktop. Look again once. If it is still missing, relaunch the app."
               : "The app has no open window. Relaunch it.",
           );
         }
@@ -330,6 +325,18 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
         );
       }
       const extras: UiElement[] = [];
+      const closeButton = records(screen.nodes).find((node) => node.subrole === "AXCloseButton");
+      if (closeButton !== undefined && closeButton.enabled !== false) {
+        // The menu's Close command often does nothing here, because a background app has no key window.
+        extras.push({
+          role: "WindowCloseButton",
+          name: "Close this window",
+          bounds: NOWHERE,
+          interactive: true,
+          states: ["drawn by macOS"],
+          handle: handle(closeButton),
+        });
+      }
       if (isRecord(screen.statusItem)) {
         const item = screen.statusItem;
         const place = rectangle(item.frame);
@@ -358,7 +365,7 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
       }
       if (extras.length > 0) {
         notes.push(
-          "MenuBarItem and MenuCommand entries are in the menu bar, outside this picture. Tap them by ref.",
+          "MenuBarItem and MenuCommand entries are in the menu bar, outside this picture. Tap them and WindowCloseButton by ref. Relaunching resets the app, so close a window to go back to what is behind it.",
         );
       }
       elements = [...parseMacosNodes(screen.nodes, frame), ...extras];

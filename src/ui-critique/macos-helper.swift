@@ -133,6 +133,17 @@ struct Target {
     return found
   }
 
+  /// True when no window is visible, but one may be on another desktop. Closed windows look the same.
+  var isElsewhere: Bool {
+    windows().isEmpty && windows(onScreen: false).contains { $0.layer == 0 && $0.frame.height > 60 }
+  }
+
+  /// Gives the person time to come back to the desktop that shows the app.
+  func waitUntilVisible() async {
+    // A menu bar app with a closed window needs its item pressed instead.
+    for _ in 0..<(statusItem == nil ? 20 : 6) where isElsewhere { await wait(500) }
+  }
+
   /// The front window that Accessibility also knows.
   func front() -> (id: CGWindowID, frame: CGRect, layer: Int)? {
     let visible = windows()
@@ -305,19 +316,28 @@ func opaque(_ image: CGImage) -> CGImage {
   return context.makeImage() ?? image
 }
 
+/// The capture service refuses requests now and then on a busy machine.
+func patiently<T>(_ request: () async throws -> T) async throws -> T {
+  for _ in 0..<2 {
+    do { return try await request() } catch { await wait(600) }
+  }
+  return try await request()
+}
+
 func capture() async throws {
   let target = try Target()
+  await target.waitUntilVisible()
   let item = target.statusItem
   var result: [String: Any] = ["windows": 0, "nodes": [], "commands": menuCommands(target)]
   if let item { result["statusItem"] = describe(item, "s") }
   guard let front = target.front() else {
     // A window on another desktop is still listed, but it can be neither read nor captured.
-    result["elsewhere"] = target.windows(onScreen: false).contains { $0.layer == 0 && $0.frame.height > 60 }
+    result["elsewhere"] = target.isElsewhere
     return try emit(result)
   }
   result["windows"] = target.windows().count
   result["frame"] = json(front.frame)
-  let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+  let content = try await patiently { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
   guard let window = content.windows.first(where: { $0.windowID == front.id && $0.owningApplication?.processID == target.pid }) else {
     throw Failure(message: "The front window closed during the capture. Look again.")
   }
@@ -329,16 +349,9 @@ func capture() async throws {
   configuration.ignoreShadowsSingleWindow = true
   // A popover and its parent would otherwise be squeezed into one picture.
   configuration.includeChildWindows = false
-  var picture: CGImage?
-  for attempt in 1...3 where picture == nil {
-    // The capture service refuses requests now and then on a busy machine.
-    do { picture = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) }
-    catch {
-      if attempt == 3 { throw error }
-      await wait(600)
-    }
+  var image = try await patiently {
+    try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
   }
-  guard var image = picture else { throw Failure(message: "The window could not be captured") }
   var surface = target.surface(at: front.frame)
   for _ in 0..<5 where surface == nil {
     // A menu or window that just opened can be on screen before Accessibility lists it.
@@ -377,7 +390,9 @@ func capture() async throws {
 }
 
 func press() async throws {
-  let node = try Target().resolve(try required("path"))
+  let target = try Target()
+  await target.waitUntilVisible()
+  let node = try target.resolve(try required("path"))
   let available = actions(node)
   if let action = ["AXPress", "AXPick", "AXConfirm"].first(where: available.contains), !role(node).hasPrefix("AXText") {
     try perform(node, action)

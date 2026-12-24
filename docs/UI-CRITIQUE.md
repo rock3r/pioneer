@@ -63,7 +63,7 @@ Native macOS support covers SwiftUI and AppKit apps, including apps that live in
 
 The helper presses controls through Accessibility actions, moves sliders and scroll bars by value and posts keys to the process, so the pointer and keyboard focus stay with the operator. macOS does not deliver posted mouse events to a background window. Clicking a view that has no accessibility action, dragging, and press-and-hold therefore need `--allow-real-input`, which brings the app to the front and moves the pointer. Hover, secondary click and shortcuts cannot be tested.
 
-The app must stay on the visible desktop. If the operator switches to another desktop or a full-screen app, reviewers cannot see the window until they return or relaunch it.
+The app must stay on the visible desktop. If the operator switches to another desktop or a full-screen app, reviewers cannot see the window. Pioneer waits up to 10 seconds for the operator to return, then tells the reviewer to look again or relaunch. A relaunch resets state that the app does not save.
 
 When no window is open, Pioneer presses the app's menu bar item. The item must be visible: a full menu bar or a menu bar manager hides new items, and macOS then reports nothing to press. A launch argument that opens the same content in a window avoids that. Menu bar items and the app's own menu commands are listed as elements, but they are not in the picture. Clear parts of a window appear mid-gray in captures. An open menu is captured by itself, with its items as elements. macOS ignores an appearance override for one app, so reviewers can check dark mode only if the app has its own setting.
 
