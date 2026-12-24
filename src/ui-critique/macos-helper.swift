@@ -172,24 +172,28 @@ struct Target {
     if let node, expectedRole == nil || role(node) == expectedRole, expectedLabel == nil || label(node) == expectedLabel { return node }
     // Positions shift when windows reorder or a view is rebuilt. A name that is still unique finds the control.
     if let expectedRole, let expectedLabel, !expectedLabel.isEmpty, parts.first?.hasPrefix("w") == true {
-      let matches = named(expectedLabel, role: expectedRole)
-      if matches.count == 1 { return matches[0] }
+      if let match = onlyElement(named: expectedLabel, role: expectedRole) { return match }
     }
     throw Failure(message: node == nil ? "That element is gone. Look again." : "The screen changed. Look again.")
   }
 
-  /// Elements with this role and label in the app's windows.
-  func named(_ name: String, role expected: String) -> [AXUIElement] {
+  /// The one element with this role and label in the app's windows. Nil if there are others, or if the
+  /// search had to stop early and cannot know.
+  func onlyElement(named name: String, role expected: String) -> AXUIElement? {
     var found: [AXUIElement] = []
     var visited = 0
+    var complete = true
     func visit(_ node: AXUIElement, _ depth: Int) {
       visited += 1
-      if depth > 40 || visited > maximumNodes { return }
+      if depth > 40 || visited > maximumNodes {
+        complete = false
+        return
+      }
       if role(node) == expected, label(node) == name { found.append(node) }
       elements(node, "AXChildren").forEach { visit($0, depth + 1) }
     }
     elements(ax, "AXWindows").forEach { visit($0, 0) }
-    return found
+    return complete && found.count == 1 ? found[0] : nil
   }
 }
 
