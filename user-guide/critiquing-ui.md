@@ -67,4 +67,5 @@ The new report starts with the state of each earlier issue.
 - **Exit code 3** means a reviewer or the decision is missing. The report names it. A slow model may need `--timeout-minutes 30`.
 - **`UI_CRITIQUE_MODEL_BLIND`** means the model cannot see images. Choose another one.
 - **`UI_CRITIQUE_RESTORE_FAILED`** names device settings that Pioneer changed and could not put back.
+- **`UI_CRITIQUE_WINDOW_SIZE_CHANGED`** names Mac windows that a reviewer resized and then closed. Your copy of the app may open them at another size. The critique itself is not affected.
 - **`UI_CRITIQUE_REAL_INPUT`** means a Compose Desktop app takes over your mouse and keyboard. Pass `--allow-real-input` if you accept that.

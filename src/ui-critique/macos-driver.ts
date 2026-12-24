@@ -67,8 +67,6 @@ const WINDOW_BUTTONS = new Set([
   "AXMinimizeButton",
   "AXZoomButton",
 ]);
-/** Matches how often the runner closes a driver that could not restore a setting. */
-const RESTORE_ATTEMPTS = 3;
 const NOWHERE = { x: 0, y: 0, width: 0, height: 0 };
 
 function records(value: unknown): readonly Record<string, unknown>[] {
@@ -181,7 +179,6 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
   /** Sizes to restore, by window. */
   const originalSizes = new Map<string, UiElement["bounds"]>();
   let recordings = 0;
-  let failedRestores = 0;
 
   try {
     await run(
@@ -239,6 +236,7 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
     );
   };
 
+  /** A window that is closed now stays listed, so a later call can restore it. */
   const restoreSizes = async (): Promise<void> => {
     for (const [window, { width, height }] of originalSizes) {
       await send(
@@ -249,8 +247,10 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
         String(width),
         "--height",
         String(height),
+      ).then(
+        () => originalSizes.delete(window),
+        () => {},
       );
-      originalSizes.delete(window);
     }
   };
 
@@ -266,6 +266,8 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
       motion: true,
     },
     async launch() {
+      // The windows that are open now may not open again by themselves.
+      if (app !== undefined) await restoreSizes();
       await quit();
       const launched = await call([
         "launch",
@@ -304,7 +306,7 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
           throw new UiDriverError(
             "UI_CRITIQUE_TARGET_UNAVAILABLE",
             screen.elsewhere === true
-              ? "The app's window is hidden, minimized or on another desktop. Relaunch the app."
+              ? "The app's window is closed, minimized or on another desktop. Relaunch the app."
               : "The app has no open window. Relaunch it.",
           );
         }
@@ -321,7 +323,11 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
       }
       frame = rectangle(screen.frame);
       if (typeof screen.windows === "number" && screen.windows > 1) {
-        notes.push(`Showing the front window of ${screen.windows}.`);
+        notes.push(
+          screen.menu === true
+            ? "Showing the open menu only. Tap an item, or press escape to close it."
+            : `Showing the front window of ${screen.windows}.`,
+        );
       }
       const extras: UiElement[] = [];
       if (isRecord(screen.statusItem)) {
@@ -434,8 +440,15 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
         // macOS ignores a per-app override, and the system setting would change every app.
         throw unsupported("changing the appearance; use the app's own settings");
       }
-      if (environment.viewport === "default") await restoreSizes();
-      else if (environment.viewport !== undefined) {
+      if (environment.viewport === "default") {
+        await restoreSizes();
+        if (originalSizes.size > 0) {
+          throw new UiDriverError(
+            "UI_CRITIQUE_WINDOW_CLOSED",
+            `Open this window again to restore its size: ${[...originalSizes.keys()].join(", ")}`,
+          );
+        }
+      } else if (environment.viewport !== undefined) {
         const size = VIEWPORT_SIZES[environment.viewport];
         const resized = await send(
           "resize",
@@ -469,29 +482,28 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
       return await framesFromVideo(video, run);
     },
     async close() {
-      // Apps remember their window size, and the operator's own copy shares that memory.
-      if (originalSizes.size > 0) {
-        try {
-          // The resized window may be closed by now. A new launch opens it again.
-          if (app === undefined || failedRestores > 0) await driver.launch();
+      try {
+        // Apps remember their window size, and the operator's own copy shares that memory.
+        if (app !== undefined) await restoreSizes();
+        // A new launch can bring back a window that was closed.
+        if (originalSizes.size > 0) {
+          await driver.launch();
           await restoreSizes();
-        } catch (error) {
-          failedRestores += 1;
-          // The runner closes again after this error, so the helper stays until the last attempt.
-          if (failedRestores === RESTORE_ATTEMPTS) {
-            await quit().catch(() => {});
-            await rm(directory, { recursive: true, force: true });
-          }
-          throw new UiDriverError(
-            "UI_CRITIQUE_RESTORE_FAILED",
-            `Pioneer could not restore the app's window size: ${error instanceof Error ? error.message : String(error)}`,
-          );
         }
+      } catch {
+        // What could not be restored is reported below.
       }
       try {
         await quit();
       } finally {
         await rm(directory, { recursive: true, force: true });
+      }
+      if (originalSizes.size > 0) {
+        // A changed window size does not distort the next seat, so this must not end the run.
+        throw new UiDriverError(
+          "UI_CRITIQUE_WINDOW_SIZE_CHANGED",
+          `Pioneer resized these windows and could not find them again to restore their size: ${[...originalSizes.keys()].join(", ")}. The app may open them at another size.`,
+        );
       }
     },
   };

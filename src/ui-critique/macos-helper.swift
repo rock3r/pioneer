@@ -144,7 +144,13 @@ struct Target {
       abs(other.minX - rect.minX) + abs(other.minY - rect.minY) + abs(other.maxX - rect.maxX) + abs(other.maxY - rect.maxY)
     }
     // A popover's window is a little larger than its content, because it includes the arrow.
-    return surfaces().map { ($0, distance(frame($0.element))) }.filter { $0.1 < 80 }.min { $0.1 < $1.1 }?.0
+    let all = surfaces()
+    if let match = all.map({ ($0, distance(frame($0.element))) }).filter({ $0.1 < 80 }).min(by: { $0.1 < $1.1 }) { return match.0 }
+    // The window of an open menu has a wide clear margin on every side.
+    return all.first {
+      let menu = frame($0.element)
+      return role($0.element) == "AXMenu" && rect.contains(menu) && abs(menu.midX - rect.midX) < 20 && abs(menu.midY - rect.midY) < 20
+    }
   }
 
   func resolve(_ path: String) throws -> AXUIElement {
@@ -161,10 +167,33 @@ struct Target {
       let children = elements(current, "AXChildren")
       node = children.indices.contains(index) ? children[index] : nil
     }
-    guard let node else { throw Failure(message: "That element is gone. Look again.") }
-    if let expected = option("role"), role(node) != expected { throw Failure(message: "The screen changed. Look again.") }
-    if let expected = option("label"), label(node) != expected { throw Failure(message: "The screen changed. Look again.") }
-    return node
+    let expectedRole = option("role")
+    let expectedLabel = option("label")
+    if let node, expectedRole == nil || role(node) == expectedRole, expectedLabel == nil || label(node) == expectedLabel { return node }
+    // Positions shift when windows reorder or a view is rebuilt. A name that is still unique finds the control.
+    if let expectedRole, let expectedLabel, !expectedLabel.isEmpty, parts.first?.hasPrefix("w") == true {
+      if let match = onlyElement(named: expectedLabel, role: expectedRole) { return match }
+    }
+    throw Failure(message: node == nil ? "That element is gone. Look again." : "The screen changed. Look again.")
+  }
+
+  /// The one element with this role and label in the app's windows. Nil if there are others, or if the
+  /// search had to stop early and cannot know.
+  func onlyElement(named name: String, role expected: String) -> AXUIElement? {
+    var found: [AXUIElement] = []
+    var visited = 0
+    var complete = true
+    func visit(_ node: AXUIElement, _ depth: Int) {
+      visited += 1
+      if depth > 40 || visited > maximumNodes {
+        complete = false
+        return
+      }
+      if role(node) == expected, label(node) == name { found.append(node) }
+      elements(node, "AXChildren").forEach { visit($0, depth + 1) }
+    }
+    elements(ax, "AXWindows").forEach { visit($0, 0) }
+    return complete && found.count == 1 ? found[0] : nil
   }
 }
 
@@ -309,12 +338,30 @@ func capture() async throws {
       await wait(600)
     }
   }
-  guard let image = picture else { throw Failure(message: "The window could not be captured") }
+  guard var image = picture else { throw Failure(message: "The window could not be captured") }
+  var surface = target.surface(at: front.frame)
+  for _ in 0..<5 where surface == nil {
+    // A menu or window that just opened can be on screen before Accessibility lists it.
+    await wait(200)
+    surface = target.surface(at: front.frame)
+  }
+  if let surface, role(surface.element) == "AXMenu" {
+    // Leave out the clear margin, which would make the menu tiny.
+    let area = frame(surface.element).insetBy(dx: -12, dy: -12).intersection(front.frame)
+    let scale = CGFloat(image.width) / front.frame.width
+    let crop = area.offsetBy(dx: -front.frame.minX, dy: -front.frame.minY)
+      .applying(CGAffineTransform(scaleX: scale, y: scale))
+    if let cropped = image.cropping(to: crop) {
+      image = cropped
+      result["frame"] = json(area)
+    }
+    result["menu"] = true
+  }
   guard let png = NSBitmapImageRep(cgImage: opaque(image)).representation(using: .png, properties: [:]) else {
     throw Failure(message: "The window could not be captured")
   }
   try png.write(to: URL(fileURLWithPath: try required("out")))
-  if let surface = target.surface(at: front.frame) {
+  if let surface {
     var nodes: [[String: Any]] = []
     func visit(_ node: AXUIElement, _ path: String, _ depth: Int) {
       if depth > 40 || nodes.count >= maximumNodes { return }

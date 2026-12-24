@@ -141,25 +141,61 @@ describe("macOS driver", () => {
     );
   }, 10_000);
 
-  it("reports a window size it cannot restore and reopens the app to try again", async () => {
-    let resizes = 0;
-    const { calls, run } = fake({
-      launch: () => launched,
-      capture: () => ({ windows: 1, frame, nodes: [], commands: [] }),
-      resize: () => {
-        resizes += 1;
-        if (resizes === 2) throw new Error("no window");
-        return { window: "main", previous: { x: 0, y: 0, width: 520, height: 420 } };
+  const resizable = (reopens: boolean) => {
+    let open = true;
+    return fake({
+      launch: () => {
+        open = reopens;
+        return launched;
+      },
+      resize: (args) => {
+        if (args.includes("--window") && !open) throw new Error("no window");
+        return { window: "Licences", previous: { x: 0, y: 0, width: 520, height: 420 } };
+      },
+      press: () => {
+        open = false;
+        return { done: true };
       },
     });
+  };
+  const close = {
+    point: { x: 1, y: 1 },
+    element: parseMacosNodes([node({ role: "AXButton" })], frame)[0],
+  };
+
+  it("reopens the app to restore a window that was closed", async () => {
+    const { calls, run } = resizable(true);
     const driver = await createMacosDriver({ app: "app.test", run });
     await driver.launch();
     await driver.configure({ viewport: "compact" });
-    await expect(driver.close()).rejects.toThrow(/UI_CRITIQUE_RESTORE_FAILED/);
+    await driver.tap(close as never);
     await driver.close();
     expect(calls.filter((call) => call.startsWith("launch"))).toHaveLength(2);
-    expect(calls.at(-2)).toContain("--width 520 --height 420");
+    expect(calls.at(-2)).toContain("--window Licences --width 520 --height 420");
     expect(calls.at(-1)).toMatch(/^quit/);
+  }, 10_000);
+
+  it("names a window it could not restore, without the error that stops the run", async () => {
+    const { calls, run } = resizable(false);
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await driver.launch();
+    await driver.configure({ viewport: "compact" });
+    await driver.tap(close as never);
+    await expect(driver.close()).rejects.toThrow(/UI_CRITIQUE_WINDOW_SIZE_CHANGED.*Licences/);
+    expect(calls.at(-1)).toMatch(/^quit/);
+  }, 10_000);
+
+  it("restores sizes before it relaunches the app", async () => {
+    const { calls, run } = resizable(false);
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await driver.launch();
+    await driver.configure({ viewport: "compact" });
+    // The window is still open here, although a new launch would not bring it back.
+    await driver.launch().catch(() => {});
+    await driver.close().catch(() => {});
+    expect(calls.findIndex((call) => call.includes("--window Licences"))).toBeLessThan(
+      calls.findIndex((call) => call.startsWith("quit")),
+    );
   }, 10_000);
 
   it("restores each window to its own size", async () => {
