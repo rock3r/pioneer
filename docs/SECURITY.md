@@ -298,7 +298,8 @@ The target stays fixed:
 - On Android, Pioneer lists the visible windows before and after each capture. If a window belongs to another app, the notification shade is open, or the owner is unknown, it withholds the screenshot and the element list and refuses input. This includes split screen and picture-in-picture. System permission, share and photo-picker surfaces are allowed. During a recording it checks several times a second and discards the recording if another window appeared.
 - On iOS, Pioneer compares the front process with the process that it launched, before and after each capture. It withholds everything when they differ or either is unknown. During a recording it checks about once a second and discards the recording if another process was in front. An app that appears for less than that can be missed.
 - A physical device is used only when the caller names its serial or UDID.
-- Pioneer stops only a desktop app that it started.
+- On macOS, the helper captures and records only windows that belong to the process Pioneer opened. Before each call it checks the process ID and bundle ID. Menu bar pixels are never captured, because they show other apps. Password values stay inside the helper.
+- Pioneer stops only a macOS or desktop app that it started.
 
 Screenshots, element text, the brief and offered documents go to each selected model provider. Password values are left out of element lists. Screenshots show whatever the app shows, including notifications on a device. `--project` reads only the three named documents and refuses links that leave the project. Evidence is stored with mode `0600` in a `0700` directory until the operator deletes it.
 

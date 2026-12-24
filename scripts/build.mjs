@@ -19,6 +19,10 @@ if (result.status !== 0) {
     path.join(root, "src", "review", "windows-process-start.js"),
     path.join(root, "dist", "review", "windows-process-start.js"),
   );
+  copyFileSync(
+    path.join(root, "src", "ui-critique", "macos-helper.swift"),
+    path.join(root, "dist", "ui-critique", "macos-helper.swift"),
+  );
   mkdirSync(path.join(root, "dist", "deep-review", "inspection-extension"), { recursive: true });
   copyFileSync(
     path.join(root, "src", "deep-review", "inspection-extension", "index.ts"),

@@ -9,6 +9,7 @@ import {
   type UiPlatform,
 } from "./driver.js";
 import { createIosDriver } from "./ios-driver.js";
+import { createMacosDriver } from "./macos-driver.js";
 import { ffmpegAvailable } from "./motion.js";
 import { createSpectreDriver } from "./spectre-driver.js";
 import { createWebDriver, findChrome } from "./web-driver.js";
@@ -22,6 +23,7 @@ export type UiTargetSpec =
       readonly physical?: boolean;
     }
   | { readonly kind: "web"; readonly url: string }
+  | { readonly kind: "macos"; readonly app: string }
   | { readonly kind: "desktop"; readonly pid?: number; readonly command?: string };
 
 export interface AvailableTargets {
@@ -30,6 +32,8 @@ export interface AvailableTargets {
   readonly androidCli: boolean;
   readonly ios: readonly { readonly udid: string; readonly name: string }[];
   readonly web: { readonly chrome: boolean };
+  /** Native macOS apps need the Swift compiler from Xcode or its command line tools. */
+  readonly macos: { readonly swift: boolean };
   readonly desktop: { readonly spectre: boolean };
   /** Needed to record motion on Android, iOS and desktop targets. */
   readonly ffmpeg: boolean;
@@ -49,13 +53,19 @@ export function parseTarget(text: string): UiTargetSpec {
     const device = mobile[3] === undefined ? {} : { device: mobile[3] };
     return { kind: mobile[1] === "ios" ? "ios" : "android", app: mobile[2], ...device };
   }
+  if (text.startsWith("macos:")) {
+    const app = text.slice("macos:".length);
+    if (/^[A-Za-z][\w.-]*$/.test(app) || (path.isAbsolute(app) && /\.app\/?$/.test(app))) {
+      return { kind: "macos", app };
+    }
+  }
   if (text.startsWith("desktop:")) {
     const value = text.slice("desktop:".length);
     if (/^[1-9]\d{0,9}$/.test(value)) return { kind: "desktop", pid: Number(value) };
     if (path.isAbsolute(value)) return { kind: "desktop", command: value };
   }
   throw invalid(
-    "use android:PACKAGE[@SERIAL], ios:BUNDLE_ID[@UDID], an http(s) URL, desktop:PID or desktop:/absolute/launcher",
+    "use android:PACKAGE[@SERIAL], ios:BUNDLE_ID[@UDID], macos:BUNDLE_ID, macos:/absolute/Name.app, an http(s) URL, desktop:PID or desktop:/absolute/launcher",
   );
 }
 
@@ -147,6 +157,8 @@ function desktopPlatform(requested: string | undefined): DesktopPlatform {
 export interface DriverSourceOptions {
   readonly platform?: string;
   readonly allowRealInput?: boolean;
+  /** Launch arguments for a macOS app, such as one that turns on its demo data. */
+  readonly appArguments?: readonly string[];
 }
 
 export async function driverSource(
@@ -155,6 +167,9 @@ export async function driverSource(
 ): Promise<UiDriverSource & { readonly platform: UiPlatform }> {
   if (options.platform !== undefined && spec.kind !== "desktop") {
     throw invalid("--platform applies to desktop targets only");
+  }
+  if ((options.appArguments ?? []).length > 0 && spec.kind !== "macos") {
+    throw invalid("--app-arg applies to macos targets only");
   }
   const target = await resolveTarget(spec);
   switch (target.kind) {
@@ -182,6 +197,18 @@ export async function driverSource(
             physical: target.physical ?? false,
           }),
       };
+    case "macos":
+      if (process.platform !== "darwin") throw invalid("a macos target needs a Mac");
+      return {
+        platform: "macos",
+        concurrent: false,
+        open: async () =>
+          await createMacosDriver({
+            app: target.app,
+            arguments: options.appArguments ?? [],
+            allowRealInput: options.allowRealInput ?? false,
+          }),
+      };
     case "desktop": {
       const platform = desktopPlatform(options.platform);
       return {
@@ -200,12 +227,18 @@ export async function driverSource(
 }
 
 export async function availableTargets(run: CommandRunner = runCommand): Promise<AvailableTargets> {
-  const [android, androidCli, ios, spectre, ffmpeg] = await Promise.all([
+  const [android, androidCli, ios, swift, spectre, ffmpeg] = await Promise.all([
     androidDevices(run).catch(() => []),
     androidCliAvailable(run),
     run("axe", ["--version"])
       .then(async () => (await simulators(run)).filter((device) => device.booted))
       .catch(() => []),
+    process.platform === "darwin"
+      ? run("xcrun", ["--find", "swiftc"]).then(
+          () => true,
+          () => false,
+        )
+      : false,
     run("spectre", ["--version"]).then(
       () => true,
       () => false,
@@ -217,6 +250,7 @@ export async function availableTargets(run: CommandRunner = runCommand): Promise
     androidCli,
     ios: ios.map(({ udid, name }) => ({ udid, name })),
     web: { chrome: findChrome() !== undefined },
+    macos: { swift },
     desktop: { spectre },
     ffmpeg,
   };

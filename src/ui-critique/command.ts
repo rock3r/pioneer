@@ -22,6 +22,8 @@ Targets:
   http://localhost:3000            A website in headless Chrome
   android:PACKAGE[@SERIAL]         An installed app. Name the serial for a physical device.
   ios:BUNDLE_ID[@UDID]             An installed app. Needs AXe.
+  macos:BUNDLE_ID                  An installed Mac app. Pioneer opens its own copy.
+  macos:/absolute/Name.app         A built Mac app.
   desktop:PID                      A running Compose Desktop app. Needs Spectre.
   desktop:/absolute/launcher       A launcher that Pioneer starts and stops. Needs Spectre.
 
@@ -39,7 +41,8 @@ Options:
   --previous FILE                  result.json of an earlier critique to check for fixes.
   --output DIR                     New directory for the result. Defaults to a private one.
   --platform macos|windows|gnome|kde  Conventions for a desktop target.
-  --allow-real-input               Let a desktop target take over the pointer and keyboard.
+  --allow-real-input               Let a macos or desktop target take over the pointer and keyboard.
+  --app-arg TEXT                   Launch argument for a macos target. Repeatable.
   --max-must-fix N                 Limit on must-fix issues, 1 to 20. Defaults to 7.
   --timeout-minutes N              Limit for each seat, 1 to 60. Defaults to 15.
   --pi-home DIR                    Pi configuration to use.
@@ -61,6 +64,7 @@ export interface CritiqueArguments {
   readonly output?: string;
   readonly platform?: string;
   readonly allowRealInput: boolean;
+  readonly appArguments: readonly string[];
   readonly maximumMustFix?: number;
   readonly timeoutMinutes?: number;
   readonly piHome?: string;
@@ -80,11 +84,12 @@ const VALUE_OPTIONS = new Set([
   "--previous",
   "--output",
   "--platform",
+  "--app-arg",
   "--max-must-fix",
   "--timeout-minutes",
   "--pi-home",
 ]);
-const REPEATABLE = new Set(["--model", "--task", "--avoid", "--reference"]);
+const REPEATABLE = new Set(["--model", "--task", "--avoid", "--reference", "--app-arg"]);
 
 function usage(problem: string): never {
   throw new CliUsageError(`${problem}\n\n${UI_CRITIQUE_USAGE}`);
@@ -101,7 +106,9 @@ export function parseCritiqueArgs(args: readonly string[]): CritiqueArguments {
     }
     const value = args[index + 1];
     if (!VALUE_OPTIONS.has(name)) usage(`Unknown option ${name}`);
-    if (value === undefined || value.startsWith("--") || !value.trim()) {
+    // Launch arguments usually start with a dash themselves.
+    const dashed = value?.startsWith("--") === true && name !== "--app-arg";
+    if (value === undefined || dashed || !value.trim()) {
       usage(`${name} needs a value`);
     }
     const existing = values.get(name) ?? [];
@@ -152,6 +159,7 @@ export function parseCritiqueArgs(args: readonly string[]): CritiqueArguments {
     avoid: many("--avoid"),
     references: many("--reference"),
     allowRealInput,
+    appArguments: many("--app-arg"),
     ...(thinking === undefined ? {} : { thinking }),
     ...(maximumMustFix === undefined ? {} : { maximumMustFix }),
     ...(timeoutMinutes === undefined ? {} : { timeoutMinutes }),
@@ -276,6 +284,7 @@ export async function runUiCritiqueCli(args: readonly string[]): Promise<number>
   await assertNativeSandboxReady();
   const source = await driverSource(target, {
     allowRealInput: options.allowRealInput,
+    appArguments: options.appArguments,
     ...(options.platform === undefined ? {} : { platform: options.platform }),
   });
   const outputDir = await outputDirectory(options.output);

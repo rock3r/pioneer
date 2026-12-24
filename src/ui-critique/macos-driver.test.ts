@@ -1,0 +1,183 @@
+import { writeFile } from "node:fs/promises";
+import { describe, expect, it } from "vitest";
+import type { CommandRunner } from "./driver.js";
+import { createMacosDriver, parseMacosNodes } from "./macos-driver.js";
+
+const node = (extra: object) => ({
+  path: "w0.0",
+  role: "AXGroup",
+  subrole: "",
+  label: "",
+  frame: { x: 110, y: 120, width: 80, height: 24 },
+  actions: [],
+  enabled: true,
+  focused: false,
+  selected: false,
+  ...extra,
+});
+const frame = { x: 100, y: 100, width: 400, height: 300 };
+
+describe("macOS elements", () => {
+  it("names rows by their text and hides window buttons, layout groups and off-screen rows", () => {
+    const elements = parseMacosNodes(
+      [
+        node({}),
+        node({ role: "AXButton", subrole: "AXCloseButton", actions: ["AXPress"] }),
+        node({ path: "w0.1", role: "AXRow", selectable: true }),
+        node({ path: "w0.1.0", role: "AXStaticText", value: "Claude" }),
+        node({ path: "w0.2", role: "AXButton", frame: { x: 110, y: 900, width: 9, height: 9 } }),
+      ],
+      frame,
+    );
+    expect(elements.map(({ role, name }) => [role, name])).toEqual([
+      ["Row", "Claude"],
+      ["StaticText", "Claude"],
+    ]);
+    expect(elements[0]?.bounds).toEqual({ x: 10, y: 20, width: 80, height: 24 });
+  });
+
+  it("reports check and password state without calling a password unnamed text", () => {
+    const elements = parseMacosNodes(
+      [
+        node({ role: "AXCheckBox", label: "Alerts", value: 1 }),
+        node({ role: "AXTextField", subrole: "AXSecureTextField" }),
+        node({ role: "AXSlider", label: "Level", value: 20 }),
+      ],
+      frame,
+    );
+    expect(elements.map(({ states }) => states)).toEqual([
+      ["checked"],
+      ["password", "unlabelled"],
+      [],
+    ]);
+    expect(elements[2]?.value).toBe("20");
+  });
+});
+
+function fake(replies: Record<string, (args: readonly string[]) => object>) {
+  const calls: string[] = [];
+  const run: CommandRunner = async (executable, args) => {
+    if (executable === "xcrun") return Buffer.from("");
+    calls.push(args.join(" "));
+    const command = args[0] ?? "";
+    if (command === "capture") await writeFile(String(args[args.indexOf("--out") + 1]), "png");
+    return Buffer.from(JSON.stringify(replies[command]?.(args) ?? {}));
+  };
+  return { calls, run };
+}
+const launched = { pid: 7, bundle: "app.test", running: true, window: true, statusItem: false };
+const statusItem = node({ path: "s", role: "AXMenuBarItem", label: "42%" });
+
+describe("macOS driver", () => {
+  it("opens the menu bar item when nothing else is open", async () => {
+    let open = false;
+    const { calls, run } = fake({
+      launch: () => ({ ...launched, window: false, statusItem: true }),
+      press: () => {
+        open = true;
+        return { done: true };
+      },
+      capture: () => ({ windows: open ? 1 : 0, frame, statusItem, nodes: [], commands: [] }),
+    });
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await driver.launch();
+    const capture = await driver.capture();
+    expect(capture.notes.join(" ")).toContain("menu bar item");
+    expect(capture.elements[0]).toMatchObject({ role: "MenuBarItem", name: "42%" });
+    await driver.close();
+    expect(calls).toContain(
+      "press --pid 7 --bundle app.test --path s --role AXMenuBarItem --label 42%",
+    );
+    expect(calls.at(-1)).toBe("quit --pid 7 --bundle app.test");
+  }, 10_000);
+
+  it("explains a hidden menu bar item and quits the copy it started", async () => {
+    const { calls, run } = fake({ launch: () => ({ ...launched, window: false }) });
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await expect(driver.launch()).rejects.toThrow(/menu bar item is missing or hidden/);
+    expect(calls.at(-1)).toMatch(/^quit --pid 7/);
+    await driver.close();
+  });
+
+  it("never uses the real pointer unless allowed", async () => {
+    for (const allowRealInput of [false, true]) {
+      const { calls, run } = fake({
+        launch: () => launched,
+        capture: () => ({ windows: 1, frame, nodes: [], commands: [] }),
+      });
+      const driver = await createMacosDriver({ app: "app.test", run, allowRealInput });
+      await driver.launch();
+      await driver.capture();
+      const tapped = driver.tap({ point: { x: 5, y: 6 } });
+      if (allowRealInput) await tapped;
+      else await expect(tapped).rejects.toThrow(/UI_CRITIQUE_UNSUPPORTED/);
+      expect(calls.some((call) => call.startsWith("pointer"))).toBe(allowRealInput);
+      if (allowRealInput) expect(calls.at(-1)).toContain("--x 105 --y 106 --duration 60");
+      await driver.close();
+    }
+  }, 10_000);
+
+  it("passes launch arguments, moves sliders by value and restores the window size", async () => {
+    const { calls, run } = fake({
+      launch: () => launched,
+      resize: () => ({ window: "main", previous: { x: 0, y: 0, width: 520, height: 420 } }),
+      capture: () => ({
+        windows: 1,
+        frame,
+        commands: [],
+        nodes: [node({ role: "AXSlider", label: "Level", value: 20 })],
+      }),
+    });
+    const driver = await createMacosDriver({ app: "app.test", arguments: ["--demo"], run });
+    await driver.launch();
+    await driver.capture();
+    await driver.swipe({ x: 20, y: 30 }, { x: 50, y: 30 }, 200);
+    expect(calls.at(-1)).toContain("--fraction 0.5");
+    await driver.configure({ viewport: "compact" });
+    expect(calls).toContain("launch --app app.test -- --demo");
+    await driver.close();
+    expect(calls.at(-2)).toContain(
+      "resize --pid 7 --bundle app.test --window main --width 520 --height 420",
+    );
+  }, 10_000);
+
+  it("reports a window size it cannot restore and reopens the app to try again", async () => {
+    let resizes = 0;
+    const { calls, run } = fake({
+      launch: () => launched,
+      capture: () => ({ windows: 1, frame, nodes: [], commands: [] }),
+      resize: () => {
+        resizes += 1;
+        if (resizes === 2) throw new Error("no window");
+        return { window: "main", previous: { x: 0, y: 0, width: 520, height: 420 } };
+      },
+    });
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await driver.launch();
+    await driver.configure({ viewport: "compact" });
+    await expect(driver.close()).rejects.toThrow(/UI_CRITIQUE_RESTORE_FAILED/);
+    await driver.close();
+    expect(calls.filter((call) => call.startsWith("launch"))).toHaveLength(2);
+    expect(calls.at(-2)).toContain("--width 520 --height 420");
+    expect(calls.at(-1)).toMatch(/^quit/);
+  }, 10_000);
+
+  it("restores each window to its own size", async () => {
+    const names = ["main", "log"];
+    const { calls, run } = fake({
+      launch: () => launched,
+      resize: (args) => {
+        const window = args.includes("--window") ? "" : names.shift();
+        const width = window === "main" ? 520 : 300;
+        return { window, previous: { x: 0, y: 0, width, height: 200 } };
+      },
+    });
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await driver.launch();
+    await driver.configure({ viewport: "compact" });
+    await driver.configure({ viewport: "medium" });
+    await driver.close();
+    expect(calls.at(-3)).toContain("--window main --width 520 --height 200");
+    expect(calls.at(-2)).toContain("--window log --width 300 --height 200");
+  }, 10_000);
+});
