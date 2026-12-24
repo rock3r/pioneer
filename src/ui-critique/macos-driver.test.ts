@@ -216,4 +216,25 @@ describe("macOS driver", () => {
     expect(calls.at(-3)).toContain("--window main --width 520 --height 200");
     expect(calls.at(-2)).toContain("--window log --width 300 --height 200");
   }, 10_000);
+
+  it("offers the window's close button without calling it a small control", async () => {
+    const { calls, run } = fake({
+      launch: () => launched,
+      press: () => ({ done: true }),
+      capture: () => ({
+        windows: 1,
+        frame,
+        commands: [],
+        nodes: [node({ path: "w0.1", role: "AXButton", subrole: "AXCloseButton" })],
+      }),
+    });
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await driver.launch();
+    const [element] = (await driver.capture()).elements;
+    expect(element).toMatchObject({ role: "WindowCloseButton", bounds: { width: 0, height: 0 } });
+    if (element === undefined) throw new Error("missing element");
+    await driver.tap({ point: { x: 1, y: 1 }, element });
+    expect(calls.at(-1)).toContain("press --pid 7 --bundle app.test --path w0.1 --role AXButton");
+    await driver.close();
+  }, 10_000);
 });
