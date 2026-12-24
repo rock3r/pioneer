@@ -67,6 +67,8 @@ const WINDOW_BUTTONS = new Set([
   "AXMinimizeButton",
   "AXZoomButton",
 ]);
+/** Matches how often the runner closes a driver that could not restore a setting. */
+const RESTORE_ATTEMPTS = 3;
 const NOWHERE = { x: 0, y: 0, width: 0, height: 0 };
 
 function records(value: unknown): readonly Record<string, unknown>[] {
@@ -178,6 +180,7 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
   let elements: readonly UiElement[] = [];
   let originalSize: { readonly width: number; readonly height: number } | undefined;
   let recordings = 0;
+  let failedRestores = 0;
 
   try {
     await run(
@@ -451,11 +454,27 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
       return await framesFromVideo(video, run);
     },
     async close() {
-      try {
-        // Apps remember their window size, and the operator's own copy shares that memory.
-        if (originalSize !== undefined && app !== undefined) {
-          await driver.configure({ viewport: "default" }).catch(() => {});
+      // Apps remember their window size, and the operator's own copy shares that memory.
+      if (originalSize !== undefined) {
+        try {
+          // The resized window may be closed by now. A new launch opens it again.
+          if (app === undefined || failedRestores > 0) await driver.launch();
+          await driver.configure({ viewport: "default" });
+          originalSize = undefined;
+        } catch (error) {
+          failedRestores += 1;
+          // The runner closes again after this error, so the helper stays until the last attempt.
+          if (failedRestores === RESTORE_ATTEMPTS) {
+            await quit().catch(() => {});
+            await rm(directory, { recursive: true, force: true });
+          }
+          throw new UiDriverError(
+            "UI_CRITIQUE_RESTORE_FAILED",
+            `Pioneer could not restore the app's window size: ${error instanceof Error ? error.message : String(error)}`,
+          );
         }
+      }
+      try {
         await quit();
       } finally {
         await rm(directory, { recursive: true, force: true });

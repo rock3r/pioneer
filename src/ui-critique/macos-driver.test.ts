@@ -138,4 +138,25 @@ describe("macOS driver", () => {
     await driver.close();
     expect(calls.at(-2)).toContain("resize --pid 7 --bundle app.test --width 520 --height 420");
   }, 10_000);
+
+  it("reports a window size it cannot restore and reopens the app to try again", async () => {
+    let resizes = 0;
+    const { calls, run } = fake({
+      launch: () => launched,
+      capture: () => ({ windows: 1, frame, nodes: [], commands: [] }),
+      resize: () => {
+        resizes += 1;
+        if (resizes === 2) throw new Error("no window");
+        return { previous: { x: 0, y: 0, width: 520, height: 420 } };
+      },
+    });
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await driver.launch();
+    await driver.configure({ viewport: "compact" });
+    await expect(driver.close()).rejects.toThrow(/UI_CRITIQUE_RESTORE_FAILED/);
+    await driver.close();
+    expect(calls.filter((call) => call.startsWith("launch"))).toHaveLength(2);
+    expect(calls.at(-2)).toContain("--width 520 --height 420");
+    expect(calls.at(-1)).toMatch(/^quit/);
+  }, 10_000);
 });

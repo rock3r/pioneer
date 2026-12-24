@@ -93,6 +93,16 @@ struct Target {
 
   var statusItem: AXUIElement? { element(ax, "AXExtrasMenuBar").flatMap { elements($0, "AXChildren").first } }
 
+  /// macOS lists a menu bar strip for each display as a window of the active app.
+  func isMenuBar(_ rect: CGRect) -> Bool {
+    var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+    var count: UInt32 = 0
+    CGGetActiveDisplayList(16, &displays, &count)
+    return rect.height <= 60 && displays.prefix(Int(count)).map(CGDisplayBounds).contains {
+      $0.minX == rect.minX && $0.minY == rect.minY && $0.width == rect.width
+    }
+  }
+
   /// The app's visible windows, front to back.
   func windows(onScreen: Bool = true) -> [(id: CGWindowID, frame: CGRect, layer: Int)] {
     let list = CGWindowListCopyWindowInfo(onScreen ? [.optionOnScreenOnly] : [.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -101,7 +111,8 @@ struct Target {
         let id = entry[kCGWindowNumber as String] as? CGWindowID,
         let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
         let rect = CGRect(dictionaryRepresentation: bounds),
-        entry[kCGWindowAlpha as String] as? Double ?? 1 > 0, rect.width >= 40, rect.height >= 20
+        entry[kCGWindowAlpha as String] as? Double ?? 1 > 0, rect.width >= 40, rect.height >= 20,
+        !isMenuBar(rect)
       else { return nil }
       return (id, rect, entry[kCGWindowLayer as String] as? Int ?? 0)
     }
@@ -122,10 +133,10 @@ struct Target {
     return found
   }
 
-  /// The front window that Accessibility also knows. Others are the system's, such as the menu bar.
+  /// The front window that Accessibility also knows.
   func front() -> (id: CGWindowID, frame: CGRect, layer: Int)? {
     let visible = windows()
-    return visible.first { surface(at: $0.frame) != nil } ?? visible.first { $0.frame.minY > 0 }
+    return visible.first { surface(at: $0.frame) != nil } ?? visible.first
   }
 
   func surface(at rect: CGRect) -> (path: String, element: AXUIElement)? {
@@ -251,6 +262,20 @@ func quit() async throws {
   try emit([:])
 }
 
+/// Panels can be mostly clear. Without a backdrop, dark text would sit on black in some viewers.
+func opaque(_ image: CGImage) -> CGImage {
+  let size = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+  guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+    let context = CGContext(
+      data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+  else { return image }
+  context.setFillColor(CGColor(gray: 0.5, alpha: 1))
+  context.fill(size)
+  context.draw(image, in: size)
+  return context.makeImage() ?? image
+}
+
 func capture() async throws {
   let target = try Target()
   let item = target.statusItem
@@ -261,7 +286,7 @@ func capture() async throws {
     result["elsewhere"] = target.windows(onScreen: false).contains { $0.layer == 0 && $0.frame.height > 60 }
     return try emit(result)
   }
-  result["windows"] = target.windows().filter { $0.frame.minY > 0 }.count
+  result["windows"] = target.windows().count
   result["frame"] = json(front.frame)
   let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
   guard let window = content.windows.first(where: { $0.windowID == front.id && $0.owningApplication?.processID == target.pid }) else {
@@ -285,7 +310,7 @@ func capture() async throws {
     }
   }
   guard let image = picture else { throw Failure(message: "The window could not be captured") }
-  guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+  guard let png = NSBitmapImageRep(cgImage: opaque(image)).representation(using: .png, properties: [:]) else {
     throw Failure(message: "The window could not be captured")
   }
   try png.write(to: URL(fileURLWithPath: try required("out")))
