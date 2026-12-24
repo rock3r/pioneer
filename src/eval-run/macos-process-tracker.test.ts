@@ -49,6 +49,17 @@ function createTracker(initial: MacosEvalProcess[] = [], launch: MacosEvalProces
 }
 
 describe("macOS eval process tracking", () => {
+  it("waits longer for the read that identifies the actor than for repeated samples", () => {
+    const readProcesses = vi.fn(() => [root]);
+    const tracker = new MacosEvalProcessTracker(
+      { userId, readProcesses, readWorkingDirectories: () => new Map(), signal: vi.fn() },
+      runDir,
+      [],
+    );
+    tracker.start(rootPid);
+    expect(readProcesses.mock.calls).toEqual([[[rootPid], true], []]);
+  });
+
   it("keeps a witnessed process through reparenting and a group change", () => {
     const child = entry(999_011, rootPid);
     const fixture = createTracker([], [root, child]);

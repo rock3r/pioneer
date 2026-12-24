@@ -12,7 +12,11 @@ export interface MacosEvalProcess {
 
 export interface MacosEvalProcessOperations {
   readonly userId: number;
-  readProcesses(pids?: readonly number[]): readonly MacosEvalProcess[] | undefined;
+  /** `required` marks a read that fails the run, so it waits longer than a repeated sample. */
+  readProcesses(
+    pids?: readonly number[],
+    required?: boolean,
+  ): readonly MacosEvalProcess[] | undefined;
   readWorkingDirectories(pids: readonly number[]): ReadonlyMap<number, string> | undefined;
   signal(pid: number, signal: NodeJS.Signals): void;
 }
@@ -21,17 +25,22 @@ const PS_FORMAT = "pid=,ppid=,pgid=,uid=,stat=,lstart=";
 const PS_ROW =
   /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s*$/;
 const MAX_INSPECTED_PIDS = 128;
+/** Samples repeat, so a slow one is dropped instead of blocking the controller. */
+const SAMPLE_TIMEOUT_MS = 250;
+/** On a busy Mac, one `ps` call can take more than a second. */
+const REQUIRED_TIMEOUT_MS = 5000;
 
 function readSystemProcessMetadata(
   executable: string,
   args: string[],
   allowEmpty = false,
+  timeout = SAMPLE_TIMEOUT_MS,
 ): string | undefined {
   const result = spawnSync(executable, args, {
     encoding: "utf8",
     env: { LC_ALL: "C", TZ: "UTC" },
     shell: false,
-    timeout: 250,
+    timeout,
     maxBuffer: 1024 * 1024,
   });
   if (result.error !== undefined) return undefined;
@@ -93,9 +102,14 @@ export function parseMacosWorkingDirectories(output: string): ReadonlyMap<number
 
 export const nativeMacosEvalProcessOperations: MacosEvalProcessOperations = {
   userId: process.geteuid?.() ?? -1,
-  readProcesses(pids) {
+  readProcesses(pids, required = false) {
     const args = pids === undefined ? ["-axo", PS_FORMAT] : ["-o", PS_FORMAT, "-p", pids.join(",")];
-    const output = readSystemProcessMetadata("/bin/ps", args, pids !== undefined);
+    const output = readSystemProcessMetadata(
+      "/bin/ps",
+      args,
+      pids !== undefined,
+      required ? REQUIRED_TIMEOUT_MS : SAMPLE_TIMEOUT_MS,
+    );
     const processes = output === undefined ? undefined : parseMacosProcessTable(output);
     return pids === undefined && processes?.length === 0 ? undefined : processes;
   },
@@ -145,7 +159,7 @@ export class MacosEvalProcessTracker {
   }
 
   start(pid: number): void {
-    const root = this.#operations.readProcesses([pid])?.find((entry) => entry.pid === pid);
+    const root = this.#operations.readProcesses([pid], true)?.find((entry) => entry.pid === pid);
     if (root?.parentPid !== process.pid || root.groupId !== pid || !this.#isNewOwnedCandidate(root))
       return;
     this.#root = root;

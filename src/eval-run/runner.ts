@@ -405,7 +405,7 @@ export async function captureEvalProcess(
       stderr: "[EVAL_INTERRUPTED] Process was cancelled before launch",
       interrupted: "SIGTERM",
     };
-  const initialProcesses = macosProcessOperations?.readProcesses();
+  const initialProcesses = macosProcessOperations?.readProcesses(undefined, true);
   if (macosProcessOperations !== undefined && initialProcesses === undefined) {
     return {
       exitCode: 1,
