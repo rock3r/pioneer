@@ -28,6 +28,7 @@ The format follows [clanker-uxr-panel](https://github.com/rock3r/clanker-uxr-pan
 | `driver.ts` | The interface every target implements, in logical units |
 | `web-driver.ts`, `android-driver.ts`, `ios-driver.ts`, `macos-driver.ts`, `spectre-driver.ts` | One target each: Chrome DevTools Protocol over pipes, `adb`, `simctl` with AXe, a Swift helper, and the Spectre CLI |
 | `macos-helper.swift` | Reads, presses and captures one macOS app. Compiled when a seat starts |
+| `paired-driver.ts` | Joins two drivers, so one seat can use both devices |
 | `target.ts` | Parses targets, selects devices and builds drivers |
 | `png.ts`, `motion.ts` | Decode, scale and crop captures; measure transitions |
 | `session.ts` | Executes tool calls for one seat, keeps evidence and enforces budgets |
@@ -38,6 +39,20 @@ The format follows [clanker-uxr-panel](https://github.com/rock3r/clanker-uxr-pan
 | `runner.ts`, `report.ts`, `actor.ts`, `command.ts` | Orchestration, Markdown report, sandboxed actor and CLI |
 
 The web driver reports a contrast ratio only when it can establish the backdrop from solid ancestor colors. Behind images, translucency or overlapping content it says that contrast is not measurable, and reviewers judge the pixels.
+
+## Coverage
+
+`--situation` names a state of the app that must be seen, such as a failed setup. Each situation goes to one seat, so nobody assumes that another seat looked at it. The first-time user gets none, because that seat does not explore. A seat opens its situations with `open_situation` and accounts for each as `covered`, `partly`, `blocked` or `skipped`. The director gets the ones that no seat fully covered. For macOS targets, `--situation-arg` gives launch arguments that open the situation before it. Elsewhere, the seat gets a fresh start and uses the app's own controls.
+
+`--known-fault` names a fault of the build under test. Every seat and the director are told not to report it or let it lower a score.
+
+The report starts with what nobody reviewed: screens that could not be opened, situations that were not fully covered and earlier issues that were not checked. The JSON summary on stdout repeats them under `notReviewed`. They do not change `status`, which says only whether every seat finished.
+
+Seats score each screen by itself, and the report lists the weakest first. The `identity` seat looks for what is missing instead of what to remove, and the director must name at least one thing to add.
+
+## Two devices
+
+Give `--target` twice to review a product that spans two devices, such as a Mac app and its phone companion. A seat operates one device at a time and switches with `use_device`. Each device keeps its state meanwhile. A fresh start resets both. Situation arguments go to the macOS target. Pioneer does not connect the devices, so the apps must be able to talk to each other or simulate it.
 
 To support another kind of target, implement `UiDriver` and add it to `target.ts`. The session, panel and contracts stay the same.
 
@@ -53,7 +68,7 @@ To support another kind of target, implement `UiDriver` and add it to `target.ts
 | Motion recording | Yes | Yes | Simulator | Yes | Yes |
 | Seats at once | 3 | 1 | 1 | 1 | 1 |
 
-Android and iOS drivers record each setting before they change it and restore it when the seat ends. They relaunch the app between seats and keep its data, so one seat can see what another created. If a setting cannot be restored, Pioneer retries, then stops using that device for the rest of the run. A macOS window size is different: it does not affect the next seat. If a resized window cannot be opened again, the report names it in a warning and the run continues. A controller that is killed outright cannot restore settings.
+Android and iOS drivers record each setting before they change it and restore it when the seat ends. They relaunch the app between seats and keep its data, so one seat can see what another created. `--reset-data` clears an Android app's data and permissions before each seat and each situation. It works on emulators only. If a setting cannot be restored, Pioneer retries, then stops using that device for the rest of the run. A macOS window size is different: it does not affect the next seat. If a resized window cannot be opened again, the report names it in a warning and the run continues. A controller that is killed outright cannot restore settings.
 
 Reviewers cannot answer iOS permission alerts, because iOS attributes them to the system and not to the app. Grant what the app needs first, for example with `xcrun simctl privacy booted grant location com.example.App`.
 
@@ -65,7 +80,9 @@ The helper presses controls through Accessibility actions, moves sliders and scr
 
 The app must stay on the visible desktop. If the operator switches to another desktop or a full-screen app, reviewers cannot see the window. Pioneer waits up to 10 seconds for the operator to return, then tells the reviewer to look again or relaunch. A relaunch resets state that the app does not save.
 
-When no window is open, Pioneer presses the app's menu bar item. The item must be visible: a full menu bar or a menu bar manager hides new items, and macOS then reports nothing to press. A launch argument that opens the same content in a window avoids that. Menu bar items and the app's own menu commands are listed as elements, but they are not in the picture. Clear parts of a window appear mid-gray in captures. An open menu is captured by itself, with its items as elements. macOS ignores an appearance override for one app, so reviewers can check dark mode only if the app has its own setting.
+When no window is open, Pioneer presses the app's menu bar item. The item must be visible: a full menu bar or a menu bar manager hides new items, and macOS then reports nothing to press. A launch argument that opens the same content in a window avoids that. Menu bar items and the app's own menu commands are listed as elements, but they are not in the picture. Clear parts of a window appear mid-gray in captures. An open menu is captured by itself, with its items as elements. macOS ignores an appearance override for one app. If the app has a launch argument for dark mode, name it with `--dark-arg` and reviewers can switch. Otherwise they need the app's own setting.
+
+A capture shows one window. The others are listed as `OtherWindow` elements, and tapping one shows it, even if it is covered. A window or sheet that opens later is shown first. When a control is missing from the element list, reviewers can tap its position. Pioneer then asks Accessibility what is there and presses that. If this fails too, VoiceOver users cannot reach the control either.
 
 Compose Desktop support covers Compose Desktop and Swing-hosted Compose. Spectre sends synthetic events inside the app, so the pointer and keyboard stay with the user. Pioneer refuses an app that takes real input unless the caller passes `--allow-real-input`. The app's windows still open on the current desktop. Spectre plans [off-screen desktops](https://github.com/rock3r/spectre/issues/736) and [apps outside Compose](https://github.com/rock3r/spectre/issues/681). Both belong in `spectre-driver.ts` when they ship.
 
@@ -79,6 +96,10 @@ Measured motion includes any loading that the action starts. Recordings last unt
 | --- | --- |
 | `status` | `complete`, `partial` when a seat is missing, or `incomplete` when there is no decision |
 | `verdict` | `ship`, `refine`, `rework`, or `null` |
+| `screens[]` | `name`, `score`, `note` and `evidence` for each screen, window or sheet |
+| `coverage[]` | `id`, `situation`, `status`, `seat`, `note` and `evidence` for each listed situation |
+| `unreached[]` | Parts of the app that nobody could open, and why |
+| `missing[]` | What the product should gain |
 | `issues[]` | `id`, `priority`, `severity`, `confidence`, `rootCause`, `change`, `acceptance`, `evidence`, `raisedBy`, optional `guideline` |
 | `recheck[]` | Outcome for each issue of the `--previous` result: `fixed`, `partly-fixed`, `remaining` or `untested` |
 | `candidates[]`, `rejected[]` | Every finding, and why the director dropped some |

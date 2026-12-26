@@ -19,9 +19,33 @@ export type Verdict = (typeof VERDICTS)[number];
 export const RECHECK_STATUSES = ["fixed", "partly-fixed", "remaining", "untested"] as const;
 export type RecheckStatus = (typeof RECHECK_STATUSES)[number];
 const CONFIDENCES = ["confirmed", "plausible"] as const;
+export const COVERAGE_STATUSES = ["covered", "partly", "blocked", "skipped"] as const;
+export type CoverageStatus = (typeof COVERAGE_STATUSES)[number];
 
 /** 1 is release-blocking, 3 is competent, 5 leads its category. Null means not judged. */
 export type Scores = Readonly<Record<Area, number | null>>;
+
+/** One screen, window or sheet. An overall score hides a weak one. */
+export interface ScreenScore {
+  readonly name: string;
+  readonly score: number;
+  readonly note: string;
+  readonly evidence: readonly string[];
+}
+
+/** What happened with a situation that the operator listed. */
+export interface SituationCoverage {
+  readonly id: string;
+  readonly status: CoverageStatus;
+  readonly evidence: readonly string[];
+  readonly note: string;
+}
+
+/** A screen, window or menu that exists but could not be opened. */
+export interface UnreachedScreen {
+  readonly name: string;
+  readonly reason: string;
+}
 
 export interface ReviewFinding {
   readonly title: string;
@@ -37,6 +61,9 @@ export interface ReviewFinding {
 export interface PersonaReview {
   readonly summary: string;
   readonly scores: Scores;
+  readonly screens: readonly ScreenScore[];
+  readonly coverage: readonly SituationCoverage[];
+  readonly unreached: readonly UnreachedScreen[];
   readonly findings: readonly ReviewFinding[];
   readonly strengths: readonly { readonly title: string; readonly evidence: readonly string[] }[];
   readonly untested: readonly string[];
@@ -60,6 +87,11 @@ export interface Direction {
   readonly verdict: Verdict;
   readonly thesis: string;
   readonly scores: Scores;
+  readonly screens: readonly ScreenScore[];
+  readonly coverage: readonly SituationCoverage[];
+  readonly unreached: readonly UnreachedScreen[];
+  /** What the product lacks. Removing things alone does not give it character. */
+  readonly missing: readonly { readonly title: string; readonly description: string }[];
   readonly issues: readonly DirectedIssue[];
   readonly rejected: readonly { readonly candidates: readonly string[]; readonly reason: string }[];
   readonly keep: readonly string[];
@@ -84,6 +116,8 @@ export interface DirectionRules {
   readonly evidenceIds: ReadonlySet<string>;
   readonly guidelineIds: ReadonlySet<string>;
   readonly previousIssueIds: ReadonlySet<string>;
+  /** Situations that no reviewer covered, which the director must account for. */
+  readonly situationIds?: ReadonlySet<string>;
   readonly maximumMustFix: number;
 }
 
@@ -96,6 +130,9 @@ const MAXIMUM_STRENGTHS = 5;
 const MAXIMUM_UNTESTED = 12;
 const MAXIMUM_KEEP = 8;
 const MAXIMUM_MOVES = 3;
+const MAXIMUM_MISSING = 5;
+const MAXIMUM_SCREENS = 25;
+const MAXIMUM_UNREACHED = 12;
 /** Longest accepted text, in characters. The schemas state these, so models know them up front. */
 const TITLE = 140;
 const TEXT = 900;
@@ -250,6 +287,76 @@ class Reader {
     return Object.fromEntries(AREAS.map((area) => [area, record[area]])) as unknown as Scores;
   }
 
+  screens(value: unknown, context: string, known: ReadonlySet<string>): readonly ScreenScore[] {
+    const screens = this.objects(
+      value,
+      `${context}.screens`,
+      ["name", "score", "note", "evidence"],
+      (entry, item) => {
+        const score = entry.score;
+        if (!(typeof score === "number" && Number.isInteger(score) && score >= 1 && score <= 5)) {
+          this.report(`${item}.score must be a whole number from 1 to 5`);
+        }
+        return {
+          name: this.text(entry, "name", item, TITLE),
+          score: score as number,
+          note: this.text(entry, "note", item, ENTRY),
+          evidence: this.evidence(entry.evidence, item, known),
+        };
+      },
+      MAXIMUM_SCREENS,
+    );
+    if (Array.isArray(value) && value.length === 0) {
+      this.report(`${context}.screens must score each screen you saw`);
+    }
+    return screens;
+  }
+
+  coverage(
+    value: unknown,
+    context: string,
+    known: ReadonlySet<string>,
+    expected: ReadonlySet<string>,
+  ): readonly SituationCoverage[] {
+    this.incomplete = false;
+    const coverage = this.objects(
+      value,
+      `${context}.coverage`,
+      ["id", "status", "evidence", "note"],
+      (entry, item) => {
+        const status = this.oneOf(entry, "status", item, COVERAGE_STATUSES, "skipped");
+        const seen = status === "covered" || status === "partly";
+        return {
+          id: this.text(entry, "id", item, 64),
+          status,
+          evidence: this.evidence(entry.evidence, item, known, seen),
+          note: this.text(entry, "note", item, NOTE),
+        };
+      },
+    );
+    accountFor(
+      this,
+      coverage.map(({ id }) => id),
+      expected,
+      !this.incomplete,
+      { name: "coverage situation", missing: "coverage must account for your situations" },
+    );
+    return coverage;
+  }
+
+  unreached(value: unknown, context: string): readonly UnreachedScreen[] {
+    return this.objects(
+      value,
+      `${context}.unreached`,
+      ["name", "reason"],
+      (entry, item) => ({
+        name: this.text(entry, "name", item, TITLE),
+        reason: this.text(entry, "reason", item, ENTRY),
+      }),
+      MAXIMUM_UNREACHED,
+    );
+  }
+
   private items(value: unknown, path: string, maximum?: number): readonly unknown[] {
     if (!Array.isArray(value)) {
       this.incomplete = true;
@@ -267,12 +374,16 @@ export function parseReview(
   value: unknown,
   evidenceIds: ReadonlySet<string>,
   guidelineIds: ReadonlySet<string>,
+  situationIds: ReadonlySet<string> = new Set(),
 ): PersonaReview {
   const read = new Reader();
   if (!isRecord(value)) throw new CritiqueContractError("review must be an object");
   const record = read.object(value, "review", [
     "summary",
     "scores",
+    "screens",
+    "coverage",
+    "unreached",
     "findings",
     "strengths",
     "untested",
@@ -280,6 +391,9 @@ export function parseReview(
   return read.finish({
     summary: read.text(record, "summary", "review", SUMMARY),
     scores: read.scores(record.scores, "review.scores"),
+    screens: read.screens(record.screens, "review", evidenceIds),
+    coverage: read.coverage(record.coverage, "review", evidenceIds, situationIds),
+    unreached: read.unreached(record.unreached, "review"),
     findings: read.objects(
       record.findings,
       "review.findings",
@@ -346,6 +460,10 @@ export function parseDirection(value: unknown, rules: DirectionRules): Direction
     "verdict",
     "thesis",
     "scores",
+    "screens",
+    "coverage",
+    "unreached",
+    "missing",
     "issues",
     "rejected",
     "keep",
@@ -442,10 +560,33 @@ export function parseDirection(value: unknown, rules: DirectionRules): Direction
     { name: "recheck issue", missing: "recheck must cover earlier issues" },
   );
 
+  const missing = read.objects(
+    record.missing,
+    "direction.missing",
+    ["title", "description"],
+    (entry, context) => ({
+      title: read.text(entry, "title", context, TITLE),
+      description: read.text(entry, "description", context),
+    }),
+    MAXIMUM_MISSING,
+  );
+  if (Array.isArray(record.missing) && record.missing.length === 0) {
+    read.report("direction.missing must name at least one thing the product lacks");
+  }
+
   return read.finish({
     verdict,
     thesis,
     scores: read.scores(record.scores, "direction.scores"),
+    screens: read.screens(record.screens, "direction", rules.evidenceIds),
+    coverage: read.coverage(
+      record.coverage,
+      "direction",
+      rules.evidenceIds,
+      rules.situationIds ?? new Set(),
+    ),
+    unreached: read.unreached(record.unreached, "direction"),
+    missing,
     issues,
     rejected,
     keep: read.texts(record.keep, "direction.keep", MAXIMUM_KEEP),
@@ -523,11 +664,41 @@ const SCORES_SCHEMA = shape(
 );
 const EVIDENCE_SCHEMA = list(string("Capture ID"), "Capture IDs that show this", MAXIMUM_CITATIONS);
 const GUIDELINE_SCHEMA = string("Guideline ID, if one applies");
+const SCREENS_SCHEMA = list(
+  shape({
+    name: string("Name of the screen, window or sheet, as the app calls it", TITLE),
+    score: { type: "integer", minimum: 1, maximum: 5 },
+    note: string("What holds this screen back, or what makes it good", ENTRY),
+    evidence: EVIDENCE_SCHEMA,
+  }),
+  "Every screen, window and sheet you saw, each judged by itself",
+  MAXIMUM_SCREENS,
+);
+const COVERAGE_SCHEMA = list(
+  shape({
+    id: string("Situation ID, such as s2"),
+    status: choice(COVERAGE_STATUSES),
+    evidence: EVIDENCE_SCHEMA,
+    note: string("What you saw, or what stopped you", NOTE),
+  }),
+  "One entry for each situation assigned to you; empty if there are none",
+);
+const UNREACHED_SCHEMA = list(
+  shape({
+    name: string("Screen, window or menu", TITLE),
+    reason: string("What stopped you", ENTRY),
+  }),
+  "Parts of the app that exist but that you could not open",
+  MAXIMUM_UNREACHED,
+);
 
 /** JSON Schemas for the submission tools. The parsers above remain the authority. */
 export const REVIEW_SCHEMA = shape({
   summary: string("First impression and overall judgment, in your persona's voice", SUMMARY),
   scores: SCORES_SCHEMA,
+  screens: SCREENS_SCHEMA,
+  coverage: COVERAGE_SCHEMA,
+  unreached: UNREACHED_SCHEMA,
   findings: list(
     shape(
       {
@@ -557,6 +728,17 @@ export const DIRECTION_SCHEMA = shape({
   verdict: choice(VERDICTS),
   thesis: string("The design direction that ties the decisions together", SUMMARY),
   scores: SCORES_SCHEMA,
+  screens: SCREENS_SCHEMA,
+  coverage: COVERAGE_SCHEMA,
+  unreached: UNREACHED_SCHEMA,
+  missing: list(
+    shape({
+      title: string("What to add", TITLE),
+      description: string("What it is, where it belongs and what it gives people", TEXT),
+    }),
+    "What the product lacks and should gain. At least one",
+    MAXIMUM_MISSING,
+  ),
   issues: list(
     shape(
       {

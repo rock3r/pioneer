@@ -75,7 +75,7 @@ async function session(
       materials: new Map([["DESIGN.md", { kind: "text", text: "Use teal." }]]),
       settleMs: 0,
       submit: () => {},
-      targetSize: 48,
+      targetSize: () => 48,
       ...extra,
     }),
   };
@@ -179,5 +179,28 @@ describe("critique session", () => {
     );
     expect(steps.at(-1)).not.toHaveProperty("error");
     expect((await subject.call("look", {})).isError).toBe(true);
+  });
+
+  it("opens listed situations, warns before the budget ends and keeps reading free", async () => {
+    const { driver } = fakeDriver();
+    const starts: unknown[] = [];
+    const { session: subject } = await session(
+      {
+        ...driver,
+        launch: async (start) => {
+          starts.push(start);
+        },
+      },
+      {
+        maximumCalls: 2,
+        situations: [{ id: "s1", text: "Offline", arguments: ["--offline"] }],
+      },
+    );
+    expect((await subject.call("open_situation", { id: "s7" })).text).toContain("s1");
+    const seen = await subject.call("open_situation", { id: "s1" });
+    expect(starts).toEqual([{ fresh: true, arguments: ["--offline"] }]);
+    expect(seen.text).toMatch(/0 calls left/);
+    expect((await subject.call("look", {})).isError).toBe(true);
+    expect((await subject.call("read_material", { name: "DESIGN.md" })).text).toContain("teal");
   });
 });

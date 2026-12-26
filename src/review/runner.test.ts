@@ -1321,6 +1321,31 @@ process.stdin.once("data", () => {
     ).rejects.toThrow("[REVIEW_RPC_OUTPUT_LIMIT] Pi RPC output exceeded the 1 MiB limit");
   });
 
+  it("does not count images that Pi repeats, but still limits everything else", async () => {
+    const pi = (extra: number) =>
+      [
+        process.execPath,
+        "-e",
+        `process.stdin.once("data", () => {
+          const image = { type: "image", mimeType: "image/png", data: "A".repeat(3 * 1024 * 1024) };
+          const lines = [
+            { type: "message_end", message: { role: "toolResult", content: [image] } },
+            { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "x".repeat(${extra}) } },
+            { type: "message_end", message: { role: "assistant", content: "No findings." } },
+            { type: "agent_end", messages: [{ role: "toolResult", content: [image] }] },
+            { type: "agent_settled" },
+          ];
+          process.stdout.write(lines.map((line) => JSON.stringify(line) + "\\n").join(""));
+        });`,
+      ] as const;
+    const review = (extra: number) =>
+      runReviewRpc(pi(extra), process.cwd(), process.env, "Review the source", 10_000, {
+        maxRpcOutputBytes: 1024 * 1024,
+      });
+    await expect(review(10)).resolves.toBe("No findings.");
+    await expect(review(1024 * 1024)).rejects.toThrow("[REVIEW_RPC_OUTPUT_LIMIT]");
+  });
+
   it("preserves UTF-8 split across RPC stdout chunks", async () => {
     await expect(
       runReviewRpc(splitUtf8Pi(), process.cwd(), process.env, "Review the source", 5_000),

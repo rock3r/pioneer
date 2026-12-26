@@ -23,7 +23,13 @@ import {
   type PromptContext,
 } from "./prompts.js";
 import { renderReport, type SeatOutcome, type UiCritiqueResult } from "./report.js";
-import { CritiqueSession, type Evidence, type Material, type ToolResult } from "./session.js";
+import {
+  CritiqueSession,
+  type Evidence,
+  type Material,
+  type Situation,
+  type ToolResult,
+} from "./session.js";
 import type { CritiqueRole } from "./tools.js";
 
 export interface CritiqueSeat {
@@ -55,6 +61,9 @@ export interface UiCritiqueRequest {
   readonly tasks: readonly string[];
   /** Actions and areas the reviewers must leave alone. */
   readonly avoid: readonly string[];
+  readonly knownFaults?: readonly string[];
+  /** States of the app to cover. The seats divide them. */
+  readonly situations?: readonly Omit<Situation, "id">[];
   readonly materials: ReadonlyMap<string, Material>;
   readonly previous?: readonly PreviousIssue[];
   readonly maximumMustFix?: number;
@@ -91,6 +100,21 @@ async function closeDriver(driver: UiDriver): Promise<string | undefined> {
   }
 }
 
+/** Gives each situation to one seat. A first-time user would not go looking for failures. */
+function divideSituations(
+  personas: readonly Persona[],
+  situations: readonly Situation[],
+): ReadonlyMap<string, readonly Situation[]> {
+  const explorers = personas.filter(({ id }) => id !== "newcomer");
+  const seats = explorers.length > 0 ? explorers : personas;
+  return new Map(
+    seats.map((persona, seat) => [
+      persona.id,
+      situations.filter((_, index) => index % seats.length === seat),
+    ]),
+  );
+}
+
 export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCritiqueResult> {
   const personas = request.panel.map((id) => {
     const persona = PERSONAS.find((entry) => entry.id === id);
@@ -110,11 +134,16 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
   const evidence = new Map<string, Evidence>();
   const warnings: string[] = [];
   const previous = request.previous ?? [];
+  const situations: readonly Situation[] = (request.situations ?? []).map((situation, index) => ({
+    ...situation,
+    id: `s${index + 1}`,
+  }));
+  const assignments = divideSituations(personas, situations);
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   /** Set once a device keeps settings that would distort every later seat. */
   let unrestored: string | undefined;
   let description = "";
-  let platform: UiDriver["platform"] = "web";
+  let platforms: readonly UiDriver["platform"][] = ["web"];
 
   const runSeat = async <T>(
     seat: CritiqueSeat,
@@ -137,16 +166,19 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
         throw new Error(`The device could not be restored after an earlier seat: ${unrestored}`);
       }
       driver = await request.source.open();
-      platform = driver.platform;
+      platforms = [
+        ...new Set(driver.devices?.map(({ platform }) => platform) ?? [driver.platform]),
+      ];
       description = driver.description;
-      await driver.launch();
-      const guidelines = guidelineIds(driver.platform);
+      await driver.launch({ fresh: true });
+      const guidelines = guidelineIds(platforms);
       const current = new CritiqueSession({
         driver,
         id: seat.id,
         evidenceDir,
         materials: request.materials,
-        targetSize: platformGuide(driver.platform).targetSize,
+        targetSize: (platform) => platformGuide(platform).targetSize,
+        situations,
         minimumCaptures: 3,
         exploreMs: timeoutMs * 0.7,
         ...(request.settleMs === undefined ? {} : { settleMs: request.settleMs }),
@@ -164,6 +196,8 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
           ...(request.brief === undefined ? {} : { brief: request.brief }),
           tasks: request.tasks,
           avoid: request.avoid,
+          knownFaults: request.knownFaults ?? [],
+          situations,
           materials: [...request.materials.keys()],
         }),
         timeoutMs,
@@ -207,10 +241,12 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
     const settled = await runWithBoundedConcurrency(
       personas.map((persona, index) => async () => {
         const model = request.models[index % request.models.length] ?? "";
+        const assigned = assignments.get(persona.id) ?? [];
         const outcome = await runSeat(
           { id: persona.id, role: "reviewer", model },
-          (context) => buildReviewerPrompt(persona, context),
-          parseReview,
+          (context) => buildReviewerPrompt(persona, context, assigned),
+          (value, known, guidelines) =>
+            parseReview(value, known, guidelines, new Set(assigned.map(({ id }) => id))),
         );
         return { persona, model, outcome };
       }),
@@ -232,6 +268,13 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
       review.findings.map((finding, index) => ({ id: `${persona.id}-f${index + 1}`, ...finding })),
     );
 
+    const seatCoverage = reviews.flatMap(({ persona, review }) =>
+      review.coverage.map((entry) => ({ ...entry, seat: persona.id })),
+    );
+    const uncovered = situations.filter(
+      ({ id }) => !seatCoverage.some((entry) => entry.id === id && entry.status === "covered"),
+    );
+
     let direction: Direction | undefined;
     const maximumMustFix = request.maximumMustFix ?? DEFAULT_MUST_FIX;
     const director = { id: "director", name: "Design director", model: request.directorModel };
@@ -239,13 +282,15 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
     if (reviews.length * 2 >= personas.length && reviews.length > 0) {
       const outcome = await runSeat(
         { id: director.id, role: "director", model: director.model },
-        (context) => buildDirectorPrompt(context, reviews, candidates, previous, maximumMustFix),
+        (context) =>
+          buildDirectorPrompt(context, reviews, candidates, previous, maximumMustFix, uncovered),
         (value, evidenceIds, guidelines) =>
           parseDirection(value, {
             candidateIds: new Set(candidates.map(({ id }) => id)),
             evidenceIds,
             guidelineIds: guidelines,
             previousIssueIds: new Set(previous.map(({ id }) => id)),
+            situationIds: new Set(uncovered.map(({ id }) => id)),
             maximumMustFix,
           }),
       );
@@ -276,11 +321,34 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
           : seats.every((seat) => seat.status === "complete")
             ? "complete"
             : "partial",
-      platform,
+      platform: platforms[0] ?? "web",
+      ...(platforms.length > 1 ? { platforms } : {}),
       target: description,
       verdict: direction?.verdict ?? null,
       thesis: direction?.thesis ?? "",
       scores: direction?.scores ?? NO_SCORES,
+      screens: direction?.screens ?? [],
+      coverage: situations.map(({ id, text }) => {
+        const decided = direction?.coverage.find((entry) => entry.id === id);
+        const found =
+          decided === undefined
+            ? seatCoverage.find((entry) => entry.id === id)
+            : { ...decided, seat: "director" };
+        const assigned = [...assignments].find(([, own]) => own.some((entry) => entry.id === id));
+        return {
+          id,
+          situation: text,
+          status: found?.status ?? "skipped",
+          seat: found?.seat ?? assigned?.[0] ?? "",
+          note: found?.note ?? "The assigned seat did not finish",
+          evidence: found?.evidence ?? [],
+        };
+      }),
+      // The director tried what the seats could not open, so its list is what nobody has seen.
+      unreached:
+        direction?.unreached ??
+        reviews.flatMap(({ review }) => review.unreached.map((entry) => entry)),
+      missing: direction?.missing ?? [],
       issues: (direction?.issues ?? []).map((issue, index) => ({
         id: `${runId}-${String(index + 1).padStart(2, "0")}`,
         ...issue,

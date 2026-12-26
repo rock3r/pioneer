@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CommandRunner } from "./driver.js";
-import { parseTarget, resolveTarget } from "./target.js";
+import { critiqueSource, parseTarget, resolveTarget } from "./target.js";
 
 const devices =
   (adb: string, simulators: object[] = []): CommandRunner =>
@@ -60,5 +60,21 @@ describe("UI critique targets", () => {
       device: "PHONE",
       physical: true,
     });
+  });
+});
+
+describe("critique sources", () => {
+  const web = parseTarget("http://localhost:1/");
+
+  it("refuses options that no target would use", async () => {
+    await expect(critiqueSource([web], { resetData: true })).rejects.toThrow(/--reset-data/);
+    await expect(critiqueSource([web], { darkArguments: ["-d"] })).rejects.toThrow(/--dark-arg/);
+    await expect(critiqueSource([web], {}, true)).rejects.toThrow(/--situation-arg/);
+    await expect(critiqueSource([web, web])).rejects.toThrow(/the same/);
+  });
+
+  it("never clears the data of a physical device", async () => {
+    const phone = parseTarget("android:app.test@R5CX");
+    await expect(critiqueSource([phone], { resetData: true })).rejects.toThrow(/emulator only/);
   });
 });

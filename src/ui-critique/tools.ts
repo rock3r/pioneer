@@ -89,6 +89,18 @@ const DEVICE_TOOLS: readonly ToolDefinition[] = [
   ),
   tool("go_back", "Use the platform's Back action, then capture.", { record }),
   tool("relaunch", "Restart the app from its launch screen, then capture. Its data is kept."),
+  tool(
+    "open_situation",
+    "Start the app afresh for a situation listed in your instructions, then capture.",
+    { id: text("Situation ID, such as s2") },
+    ["id"],
+  ),
+  tool(
+    "use_device",
+    "Switch to the other device when this review covers two, then capture it. Each device keeps its state.",
+    { device: text("Device ID from your instructions") },
+    ["device"],
+  ),
   tool("set_environment", "Change how the device presents the app, then capture.", {
     appearance: { type: "string", enum: ["light", "dark"] },
     text_scale: { type: "number", enum: [1, 1.3, 2] },

@@ -21,6 +21,8 @@ export interface MacosDriverOptions {
   /** A bundle ID or the absolute path of an .app bundle. */
   readonly app: string;
   readonly arguments?: readonly string[];
+  /** Launch arguments that make the app dark. macOS itself offers no override for one app. */
+  readonly darkArguments?: readonly string[];
   /** Permit input that moves the operator's real pointer and brings the app to the front. */
   readonly allowRealInput?: boolean;
   readonly run?: CommandRunner;
@@ -67,6 +69,8 @@ const WINDOW_BUTTONS = new Set([
   "AXMinimizeButton",
   "AXZoomButton",
 ]);
+/** Marks a handle that names a window instead of a control. */
+const WINDOW_HANDLE = "window:";
 const NOWHERE = { x: 0, y: 0, width: 0, height: 0 };
 
 function records(value: unknown): readonly Record<string, unknown>[] {
@@ -179,6 +183,14 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
   /** Sizes to restore, by window. */
   const originalSizes = new Map<string, UiElement["bounds"]>();
   let recordings = 0;
+  let situation: readonly string[] = [];
+  let dark = false;
+  const darkArguments = options.darkArguments ?? [];
+  /** The window the reviewer chose, and the windows that were open then. */
+  let chosen: { readonly id: string; readonly known: readonly string[] } | undefined;
+  let open: readonly Record<string, unknown>[] = [];
+  const windowArguments = (): string[] =>
+    chosen === undefined ? [] : ["--window-id", chosen.id, "--known", chosen.known.join(",")];
 
   try {
     await run(
@@ -258,14 +270,17 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
     platform: "macos",
     description: `the macOS app ${path.basename(options.app, ".app")}`,
     capabilities: {
-      appearance: false,
+      appearance: darkArguments.length > 0,
       textScale: false,
       viewports: ["compact", "medium", "expanded"],
       reducedMotion: false,
       back: false,
       motion: true,
     },
-    async launch() {
+    async launch(start) {
+      if (start !== undefined) situation = start.arguments ?? [];
+      if (start?.fresh === true) dark = false;
+      chosen = undefined;
       // The windows that are open now may not open again by themselves.
       if (app !== undefined) await restoreSizes();
       await quit();
@@ -275,6 +290,8 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
         options.app,
         "--",
         ...(options.arguments ?? []),
+        ...situation,
+        ...(dark ? darkArguments : []),
       ]);
       if (launched.running !== true || typeof launched.pid !== "number") {
         throw new UiDriverError(
@@ -294,7 +311,7 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
     },
     async capture() {
       const file = path.join(directory, "screen.png");
-      let screen = await send("capture", "--out", file);
+      let screen = await send("capture", "--out", file, ...windowArguments());
       const notes: string[] = [];
       if (screen.windows === 0) {
         if (!isRecord(screen.statusItem)) {
@@ -317,11 +334,16 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
         notes.push("Nothing was open, so Pioneer clicked the app's menu bar item.");
       }
       frame = rectangle(screen.frame);
+      open = records(screen.open);
+      const shown = text(screen.windowId);
+      if (chosen !== undefined && !open.some((window) => window.id === chosen?.id)) {
+        chosen = undefined;
+      }
       if (typeof screen.windows === "number" && screen.windows > 1) {
         notes.push(
           screen.menu === true
             ? "Showing the open menu only. Tap an item, or press escape to close it."
-            : `Showing the front window of ${screen.windows}.`,
+            : `Showing one of ${screen.windows} open windows. Tap an OtherWindow entry by ref to look at that one. It works for windows that are covered too.`,
         );
       }
       const extras: UiElement[] = [];
@@ -336,6 +358,19 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
           states: ["drawn by macOS"],
           handle: handle(closeButton),
         });
+      }
+      if (screen.menu !== true) {
+        for (const window of open) {
+          if (window.id === shown) continue;
+          extras.push({
+            role: "OtherWindow",
+            name: text(window.title) || "untitled",
+            bounds: NOWHERE,
+            interactive: true,
+            states: [],
+            handle: `${WINDOW_HANDLE}${String(window.id)}`,
+          });
+        }
       }
       if (isRecord(screen.statusItem)) {
         const item = screen.statusItem;
@@ -378,11 +413,36 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
     },
     async tap(place, holdMs) {
       const address = place.element?.handle;
+      if (address?.startsWith(WINDOW_HANDLE)) {
+        chosen = {
+          id: address.slice(WINDOW_HANDLE.length),
+          known: open.map((window) => String(window.id)),
+        };
+        return;
+      }
+      if (address === undefined && holdMs === undefined) {
+        // Accessibility can often press what is at a point, without the pointer.
+        const pressed = await send(
+          "press-at",
+          "--x",
+          String(place.point.x + frame.x),
+          "--y",
+          String(place.point.y + frame.y),
+        );
+        if (pressed.done === true) return;
+      }
       if (address !== undefined && holdMs === undefined) {
         const pressed = await send("press", ...handleArguments(address));
         if (pressed.done === true) return;
       }
-      await pointer(place.point, place.point, holdMs ?? 60, "clicking here");
+      await pointer(
+        place.point,
+        place.point,
+        holdMs ?? 60,
+        address === undefined
+          ? "clicking here, because the app offers assistive technology nothing to press at this point,"
+          : "clicking here",
+      );
     },
     async type(value) {
       await send("keyboard", "--text", value);
@@ -405,6 +465,7 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
         "--distance",
         String(Math.round(horizontal ? delta.x : delta.y)),
         ...(horizontal ? ["--horizontal"] : []),
+        ...windowArguments(),
         ...(address === undefined ? [] : handleArguments(address)),
       );
       if (moved.moved !== true) {
@@ -444,8 +505,12 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
       }
       if (environment.reducedMotion !== undefined) throw unsupported("changing Reduce Motion");
       if (environment.appearance !== undefined) {
-        // macOS ignores a per-app override, and the system setting would change every app.
-        throw unsupported("changing the appearance; use the app's own settings");
+        if (darkArguments.length === 0) {
+          // macOS ignores a per-app override, and the system setting would change every app.
+          throw unsupported("changing the appearance; use the app's own settings");
+        }
+        dark = environment.appearance === "dark";
+        await driver.launch();
       }
       if (environment.viewport === "default") {
         await restoreSizes();
@@ -463,6 +528,7 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
           String(size.width),
           "--height",
           String(size.height),
+          ...windowArguments(),
         );
         const window = String(resized.window);
         if (!originalSizes.has(window)) originalSizes.set(window, rectangle(resized.previous));
@@ -476,6 +542,7 @@ export async function createMacosDriver(options: MacosDriverOptions): Promise<Ui
         ...target(),
         "--out",
         video,
+        ...windowArguments(),
       ]);
       try {
         await pause(300);

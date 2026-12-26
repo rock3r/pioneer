@@ -103,7 +103,7 @@ If saving fails, stdout still contains the verified report. Pioneer retains a re
 
 Pioneer rejects `--network none` before Pi starts with `[REVIEW_NETWORK_DISABLED]`. The actor needs access to its model provider. Start a new review with `--network public`. Use `--network full` for LAN access. All native modes deny host interfaces, loopback and metadata destinations. Use an exact `--allow-loopback` port for an eval that needs a local service. `provider-only` limits DNS and connections to the resolved model's provider endpoint and explicit grants. Select a qualified model, a uniquely configured bare model, or set Pi's default model and provider. For an unknown endpoint, configure `models.json` or pass `--allow-host`. Windows cannot enforce host filters or provider-only networking.
 
-RPC stdout has a cumulative 20 MiB default bound. `--max-rpc-output-mb` accepts integral values from 1 through 64. Overflow terminates the process tree with `[REVIEW_RPC_OUTPUT_LIMIT]` and logs byte metadata. After the first 1,000 high-volume delta events, Pioneer batches metadata by type/subtype in five-second windows. The independent 16 MiB work-log cap still fails closed.
+RPC stdout has a cumulative 20 MiB default bound. Images that the model reads do not count. `--max-rpc-output-mb` accepts integral values from 1 through 64. Overflow terminates the process tree with `[REVIEW_RPC_OUTPUT_LIMIT]` and logs byte metadata. After the first 1,000 high-volume delta events, Pioneer batches metadata by type/subtype in five-second windows. The independent 16 MiB work-log cap still fails closed.
 
 After strict failure, new reviews retain a private native Pi session only when Pioneer proves process-tree containment and finds a regular opaque session tree. A committed attempt cannot exceed 32 MiB/5,000 entries. This reserves room for the next crash-safe copy within the total archive cap of 64 MiB/10,000 entries.
 
@@ -455,11 +455,12 @@ Critique a running app with a panel of model reviewers. See [UI critique](UI-CRI
 pioneer ui-critique targets
 pioneer ui-critique --target http://localhost:3000 --model provider/model --brief brief.md --task "Book a table"
 pioneer ui-critique --target android:com.example.app --model provider/model --previous result.json
+pioneer ui-critique --target macos:/path/Name.app --target android:com.example.app --model provider/model --situation "Setup failed"
 ```
 
 `targets` prints connected devices and installed tools as JSON. `pioneer ui-critique --help` lists every option. `--model` repeats and is assigned to the seats in turn. `--director-model` defaults to the first one. Every model needs image input.
 
-Without `--output`, results go to a private `ui-critiques` directory beside Pioneer's review logs. Pioneer does not prune it. An explicit `--output` directory must not exist. `[PIONEER_UI_CRITIQUE] ABSOLUTE_PATH` on stderr names the directory at the start. Stdout holds a JSON summary.
+Without `--output`, results go to a private `ui-critiques` directory beside Pioneer's review logs. Pioneer does not prune it. An explicit `--output` directory must not exist. `[PIONEER_UI_CRITIQUE] ABSOLUTE_PATH` on stderr names the directory at the start. Stdout holds a JSON summary. Its `notReviewed` lists the screens, situations and earlier issues that nobody checked.
 
 Exit codes are `0` for a complete `ship` verdict, `1` for recommended changes or a usage error, and `3` when a seat or the decision is missing. Windows stops before launch.
 

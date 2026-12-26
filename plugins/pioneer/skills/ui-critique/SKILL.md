@@ -44,8 +44,12 @@ pioneer ui-critique \
 ```
 
 - Every model needs image input. Use the models the user named. Otherwise ask, or pick from `pioneer models`. Two model families give more independent findings than one.
+- List the states that must be seen with `--situation`, such as each failure of a setup. The seats divide them. For a Mac app, `--situation-arg` adds launch arguments that open the situation before it.
+- Name faults of a sample or test build with `--known-fault`, so reviewers do not blame the product.
+- For a product on two devices, give `--target` twice.
+- `--reset-data` starts each seat with a clean Android app, on emulators only. `--dark-arg` names a Mac app's launch argument for dark mode.
 - `--project` offers `PRODUCT.md`, `DESIGN.md` and `MOTION.md` to the reviewers. Add screenshots of good reference products with `--reference FILE`. If a reference tool such as Inspicado is connected, save the few screens that match the task and pass those.
-- `--panel quick` runs three seats for a small change. The default runs six.
+- `--panel quick` runs three seats for a small change. The default runs seven.
 - A device has one screen, so seats take turns. A full panel can take over an hour with the default 15-minute limit per seat. Web seats run three at a time. Run it in the background and wait for the exit code.
 - Do not use the target app or device during the run.
 
@@ -53,13 +57,13 @@ Exit `0` means ship, `1` means changes are recommended or the command was wrong,
 
 ## Act on the result
 
-Show the user the verdict, the must-fix issues and anything you disagree with. If they asked only for a critique, stop there.
+Show the user what was not reviewed first, from `notReviewed` or the top of the report. Then show the verdict, the weakest screens, what to add, the must-fix issues and anything you disagree with. If they asked only for a critique, stop there.
 
 If you are building the UI, close the loop:
 
 1. Read `issues` in `result.json`. Each has a `change`, a `rootCause` and an `acceptance` check. Fix must-fix issues first, at the root cause, in the shared component or token.
 2. Protect everything in `keep`.
-3. Prefer removing, merging and defaulting. Do not answer a finding by adding explanatory text.
+3. Do not turn the result into a list of deletions. Build what `missing` names as well. Do not answer a finding by adding explanatory text.
 4. Treat the critique as advice. If an issue conflicts with a documented decision or a user instruction, keep the decision and tell the user.
 5. Rebuild, then run again with `--previous /absolute/result.json`. The director tests every earlier acceptance check and reports it in `recheck`.
 6. Stop when the verdict is `ship`, or after two rounds. Then give the user what remains. More rounds mostly trade one taste for another.

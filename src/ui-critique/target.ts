@@ -11,6 +11,7 @@ import {
 import { createIosDriver } from "./ios-driver.js";
 import { createMacosDriver } from "./macos-driver.js";
 import { ffmpegAvailable } from "./motion.js";
+import { pairSources } from "./paired-driver.js";
 import { createSpectreDriver } from "./spectre-driver.js";
 import { createWebDriver, findChrome } from "./web-driver.js";
 
@@ -159,18 +160,14 @@ export interface DriverSourceOptions {
   readonly allowRealInput?: boolean;
   /** Launch arguments for a macOS app, such as one that turns on its demo data. */
   readonly appArguments?: readonly string[];
+  readonly darkArguments?: readonly string[];
+  readonly resetData?: boolean;
 }
 
 export async function driverSource(
   spec: UiTargetSpec,
   options: DriverSourceOptions = {},
 ): Promise<UiDriverSource & { readonly platform: UiPlatform }> {
-  if (options.platform !== undefined && spec.kind !== "desktop") {
-    throw invalid("--platform applies to desktop targets only");
-  }
-  if ((options.appArguments ?? []).length > 0 && spec.kind !== "macos") {
-    throw invalid("--app-arg applies to macos targets only");
-  }
   const target = await resolveTarget(spec);
   switch (target.kind) {
     case "web":
@@ -180,11 +177,18 @@ export async function driverSource(
         open: async () => await createWebDriver({ url: target.url }),
       };
     case "android":
+      if (options.resetData === true && target.device?.startsWith("emulator-") !== true) {
+        throw invalid("--reset-data works on an emulator only, because it deletes the app's data");
+      }
       return {
         platform: "android",
         concurrent: false,
         open: async () =>
-          await createAndroidDriver({ serial: target.device ?? "", packageName: target.app }),
+          await createAndroidDriver({
+            serial: target.device ?? "",
+            packageName: target.app,
+            resetData: options.resetData ?? false,
+          }),
       };
     case "ios":
       return {
@@ -206,6 +210,7 @@ export async function driverSource(
           await createMacosDriver({
             app: target.app,
             arguments: options.appArguments ?? [],
+            darkArguments: options.darkArguments ?? [],
             allowRealInput: options.allowRealInput ?? false,
           }),
       };
@@ -224,6 +229,45 @@ export async function driverSource(
       };
     }
   }
+}
+
+/** Refuses options that no target would use, so a typo cannot pass unnoticed. */
+function assertOptionsApply(
+  specs: readonly UiTargetSpec[],
+  options: DriverSourceOptions,
+  situationArguments: boolean,
+): void {
+  const has = (kind: UiTargetSpec["kind"]): boolean => specs.some((spec) => spec.kind === kind);
+  const macos = [
+    ["--app-arg", (options.appArguments ?? []).length > 0],
+    ["--dark-arg", (options.darkArguments ?? []).length > 0],
+    ["--situation-arg", situationArguments],
+  ] as const;
+  for (const [name, used] of macos) {
+    if (used && !has("macos")) throw invalid(`${name} applies to macos targets only`);
+  }
+  if (options.platform !== undefined && !has("desktop")) {
+    throw invalid("--platform applies to desktop targets only");
+  }
+  if (options.resetData === true && !has("android")) {
+    throw invalid("--reset-data applies to android targets only");
+  }
+}
+
+/** One target, or two that a reviewer uses together. */
+export async function critiqueSource(
+  specs: readonly UiTargetSpec[],
+  options: DriverSourceOptions = {},
+  situationArguments = false,
+): Promise<UiDriverSource & { readonly platform: UiPlatform }> {
+  assertOptionsApply(specs, options, situationArguments);
+  const [first, second, ...rest] = specs;
+  if (first === undefined || rest.length > 0) throw invalid("name one or two targets");
+  const source = await driverSource(first, options);
+  if (second === undefined) return source;
+  if (JSON.stringify(first) === JSON.stringify(second))
+    throw invalid("the two targets are the same");
+  return pairSources(source, await driverSource(second, options));
 }
 
 export async function availableTargets(run: CommandRunner = runCommand): Promise<AvailableTargets> {

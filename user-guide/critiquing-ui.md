@@ -47,11 +47,25 @@ pioneer ui-critique \
 
 `--project .` lets the panel read your `PRODUCT.md`, `DESIGN.md` and `MOTION.md`. Use `--panel quick` for a small change. Repeat `--model` to mix models across the panel.
 
-The full panel has a visual designer, a motion designer, a first-time user, a daily user, an accessibility specialist and a platform designer. A device has one screen, so on phones and desktops they take turns.
+The full panel has a visual designer, a motion designer, a first-time user, a daily user, an accessibility specialist, a platform designer and a brand director who looks for what is missing. A device has one screen, so on phones and desktops they take turns.
+
+List the states that must be seen, because reviewers run out of time and would skip some. Pioneer divides them between the seats. Name faults of your test build too, so nobody blames the product for them:
+
+```bash
+pioneer ui-critique --target macos:/path/to/Name.app --model provider/model \
+  --situation "Setup failed halfway" --situation-arg --state --situation-arg setup-failed \
+  --situation "The phone is offline" --situation-arg --state --situation-arg offline \
+  --known-fault "The sample shows a placeholder icon" \
+  --dark-arg --dark
+```
+
+`--situation-arg` and `--dark-arg` pass launch arguments that your Mac app must support. On Android, add `--reset-data` to start every reviewer with a clean app. It works on emulators only.
+
+If your product runs on two devices, give `--target` twice. Reviewers can then follow a flow from the Mac to the phone and back.
 
 ## Use the result
 
-Open `report.md`. Each issue names the change, its cause, the captures that show it and a check that tells you when it is done. The panel is made of models, so treat the report as a sharp second opinion. It does not replace testing with people.
+Open `report.md`. Start with "Not reviewed": the verdict says nothing about those parts. "Screens" lists the weakest screens first, and "What to add" says what the product lacks. Each issue names the change, its cause, the captures that show it and a check that tells you when it is done. The panel is made of models, so treat the report as a sharp second opinion. It does not replace testing with people.
 
 After you make changes, check them against the first critique:
 

@@ -348,17 +348,23 @@ export function platformGuide(platform: UiPlatform): PlatformGuide {
   return GUIDES[platform];
 }
 
-export function guidelineIds(platform: UiPlatform): ReadonlySet<string> {
-  return new Set([...CRAFT_GUIDELINES, ...GUIDES[platform].guidelines].map(({ id }) => id));
+export function guidelineIds(platforms: readonly UiPlatform[]): ReadonlySet<string> {
+  return new Set(
+    [...CRAFT_GUIDELINES, ...platforms.flatMap((platform) => [...GUIDES[platform].guidelines])].map(
+      ({ id }) => id,
+    ),
+  );
 }
 
-export function renderGuidelines(platform: UiPlatform): string {
+export function renderGuidelines(platforms: readonly UiPlatform[]): string {
   const render = (guidelines: readonly Guideline[]): string =>
     guidelines.map(({ id, rule: text }) => `- ${id}: ${text}`).join("\n");
   return [
-    `Conventions for ${GUIDES[platform].name}:`,
-    render(GUIDES[platform].guidelines),
-    "",
+    ...platforms.flatMap((platform) => [
+      `Conventions for ${GUIDES[platform].name}:`,
+      render(GUIDES[platform].guidelines),
+      "",
+    ]),
     "Craft on every platform:",
     render(CRAFT_GUIDELINES),
   ].join("\n");

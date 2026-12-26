@@ -127,7 +127,7 @@ An `extension_ui_request` records only its allowlisted `extensionUiMethod`. Revi
 
 Stderr adds byte-count activity records. `[REVIEW_RPC_INCOMPLETE]` and `[REVIEW_PROCESS_FAILED]` also add an allowlisted stderr summary, described below. A five-second heartbeat records the last allowlisted event, idle duration, RPC/stderr byte counts, and child PID. Missing heartbeats help distinguish a stalled controller/event loop from a live controller waiting on silent Pi.
 
-Raw RPC stdout has a cumulative 20 MiB default cap. Callers can select 1 through 64 MiB. Pioneer counts bytes before JSON decoding and emits one sanitized `pi_rpc_near_limit` event at each of 75% and 90%. Exceeding the cap terminates the run with `[REVIEW_RPC_OUTPUT_LIMIT]`.
+Raw RPC stdout has a cumulative 20 MiB default cap. Callers can select 1 through 64 MiB. Pi repeats each image that the model reads several times. That is input, so image data does not count towards the cap. Raw output including images stops at 2 GiB, and one line at 256 MiB. Pioneer emits one sanitized `pi_rpc_near_limit` event at each of 75% and 90%. Exceeding the cap terminates the run with `[REVIEW_RPC_OUTPUT_LIMIT]`.
 
 The independent work-log cap is 16 MiB per run. At the cap, Pioneer writes `work_log_truncated` and terminates with `[REVIEW_WORK_LOG_WRITE_FAILED]`. After the first 1,000 thinking/text/tool delta metadata events, it batches counts by type/subtype in fixed five-second windows. This reduces log volume for the default RPC bound.
 
