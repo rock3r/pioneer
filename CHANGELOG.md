@@ -4,6 +4,8 @@ All notable user-facing changes are recorded here. The project follows semantic 
 
 ## Unreleased
 
+- Certify Pi `1.12.0` as the newest tested compatibility endpoint after reviewing the [1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0) release. The required CLI options and thinking levels are unchanged, and the minimum stays `0.80.6`. Radius MCP install-description text stays outside Pioneer because reviews, evals, and comment checks pass `--no-mcp` on 1.0.4+. Google AI Ultra "Please sign in again" copy is interactive sign-in; Pioneer does not parse that string and still classifies provider failures from RPC/stderr without matching `/login` guidance. Pi's `semver` 7.8.6 ReDoS fix ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)) is a Pi dependency; Pioneer has no `semver` package and parses `pi --version` with its own SemVer matcher. The bash-tool timeout elapsed-time fix ([#11613](https://github.com/earendil-works/pi/issues/11613)) is Pi-side; Pioneer does not parse bash timeout messages. `pnpm pi:compat:latest`, the compatibility smoke for `0.80.6` and `1.12.0`, and the installed-Pi extension integration for both versions passed.
+
 - `pioneer ui-critique` runs a design panel against a running website, Android app, iOS app, native macOS app, or Compose Desktop app. Six seats operate the app independently from sandboxed Pi actors. A design director then checks their findings in the app and returns prioritized changes with acceptance checks. `--previous` tests an earlier critique's issues again. It runs on macOS and Linux and needs a model with image input. The plugin adds a `ui-critique` skill. [UI critique](docs/UI-CRITIQUE.md)
 
 ## 0.7.0 - 2026-12-22
