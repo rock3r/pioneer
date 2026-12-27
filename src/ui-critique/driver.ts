@@ -60,6 +60,20 @@ export interface UiCapabilities {
   readonly motion: boolean;
 }
 
+export interface UiDevice {
+  readonly id: string;
+  readonly platform: UiPlatform;
+  readonly description: string;
+  readonly capabilities: UiCapabilities;
+}
+
+export interface UiStart {
+  /** Start a seat or a situation from scratch instead of relaunching within it. */
+  readonly fresh?: boolean;
+  /** Extra launch arguments that put the app into a situation. */
+  readonly arguments?: readonly string[];
+}
+
 /**
  * One running app that reviewers can operate. The controller owns every driver; review actors
  * reach it only through the authenticated device gateway.
@@ -68,8 +82,14 @@ export interface UiDriver {
   readonly platform: UiPlatform;
   readonly description: string;
   readonly capabilities: UiCapabilities;
-  /** Brings the app to its launch state without clearing its data. */
-  launch(): Promise<void>;
+  /** Present when the run covers two devices. */
+  readonly devices?: readonly UiDevice[];
+  /** The device that calls go to now. */
+  readonly device?: string;
+  /** Sends the following calls to another device. */
+  use?(device: string): void;
+  /** Brings the app to its launch state. Its data stays unless the operator asked for a reset. */
+  launch(start?: UiStart): Promise<void>;
   capture(): Promise<UiCapture>;
   tap(target: UiTarget, holdMs?: number): Promise<void>;
   type(text: string): Promise<void>;

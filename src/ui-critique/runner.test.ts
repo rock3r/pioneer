@@ -62,6 +62,12 @@ function source(concurrent = false) {
   return { state, value };
 }
 
+const situationIds = (prompt: string, after: string): string[] => {
+  const start = prompt.indexOf(after);
+  const section = start < 0 ? "" : (prompt.slice(start).split("\n\n")[0] ?? "");
+  return [...section.matchAll(/^- (s\d+):/gm)].map((match) => match[1] ?? "");
+};
+
 const actor =
   (options: { fail?: string; directorFails?: boolean } = {}): CritiqueActor =>
   async ({ seat, prompt, call }) => {
@@ -73,6 +79,14 @@ const actor =
       const reply = await call("submit", {
         summary: "Fine.",
         scores,
+        screens: [{ name: "Home", score: 3, note: "ok", evidence: [`${seat.id}-01`] }],
+        coverage: situationIds(prompt, "yours alone").map((id) => ({
+          id,
+          status: id === "s2" ? "blocked" : "covered",
+          evidence: id === "s2" ? [] : [`${seat.id}-01`],
+          note: "n",
+        })),
+        unreached: [],
         findings: [
           {
             title: `Problem from ${seat.id}`,
@@ -97,6 +111,15 @@ const actor =
       verdict: "refine",
       thesis: "One clear action.",
       scores,
+      screens: [{ name: "Home | menu", score: 2, note: "Weak.", evidence: ["director-01"] }],
+      coverage: situationIds(prompt, "No reviewer fully covered").map((id) => ({
+        id,
+        status: "blocked",
+        evidence: [],
+        note: "The menu did not open.",
+      })),
+      unreached: [{ name: "Settings", reason: "Opened behind another window." }],
+      missing: [{ title: "A signature", description: "Give it one." }],
       issues: [
         {
           title: "Weak <b>hierarchy</b>",
@@ -186,6 +209,38 @@ describe("runUiCritique", () => {
     expect(incomplete.verdict).toBeNull();
     expect(incomplete.candidates).toHaveLength(2);
     expect(state.open).toBe(0);
+  });
+
+  it("divides situations between seats and reports what nobody saw first", async () => {
+    const prompts = new Map<string, string>();
+    const play = actor();
+    const options = await request({
+      panel: ["visual", "newcomer", "platform"],
+      situations: ["Offline", "Setup failed", "No phone"].map((text) => ({ text, arguments: [] })),
+      knownFaults: ["The clock is stuck"],
+    });
+    const result = await runUiCritique({
+      ...options,
+      source: source().value,
+      actor: async (call) => {
+        prompts.set(call.seat.id, call.prompt);
+        await play(call);
+      },
+    });
+    expect(result.coverage.map(({ id, status, seat }) => [id, status, seat])).toEqual([
+      ["s1", "covered", "visual"],
+      ["s2", "blocked", "director"],
+      ["s3", "covered", "visual"],
+    ]);
+    expect(prompts.get("newcomer")).not.toContain("Setup failed");
+    for (const prompt of prompts.values()) expect(prompt).toContain("The clock is stuck");
+    const report = await readFile(path.join(options.outputDir, "report.md"), "utf8");
+    const gaps = report.indexOf("## Not reviewed");
+    expect(gaps).toBeGreaterThan(0);
+    expect(gaps).toBeLessThan(report.indexOf("## Must fix"));
+    expect(report.slice(gaps, gaps + 400)).toMatch(/Settings[\s\S]*Setup failed/);
+    expect(report).toContain("## What to add");
+    expect(report).toContain("| Home \\| menu | 2 |");
   });
 
   it("carries earlier issues into the recheck", async () => {

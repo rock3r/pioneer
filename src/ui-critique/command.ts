@@ -11,8 +11,8 @@ import { parsePreviousCritique } from "./contract.js";
 import { PERSONAS, QUICK_PANEL } from "./personas.js";
 import type { UiCritiqueResult } from "./report.js";
 import { runUiCritique } from "./runner.js";
-import type { Material } from "./session.js";
-import { availableTargets, driverSource, parseTarget } from "./target.js";
+import type { Material, Situation } from "./session.js";
+import { availableTargets, critiqueSource, parseTarget } from "./target.js";
 
 export const UI_CRITIQUE_USAGE = `Usage:
   pioneer ui-critique --target TARGET --model PROVIDER/MODEL [options]
@@ -27,6 +27,8 @@ Targets:
   desktop:PID                      A running Compose Desktop app. Needs Spectre.
   desktop:/absolute/launcher       A launcher that Pioneer starts and stops. Needs Spectre.
 
+Name two targets to review a product that spans two devices, such as a Mac and a phone.
+
 Options:
   --model PROVIDER/MODEL           Reviewer model. Repeat it to mix models across the panel.
   --director-model PROVIDER/MODEL  Model that decides. Defaults to the first --model.
@@ -36,6 +38,9 @@ Options:
   --brief FILE                     What the product is, who it is for, and what is test data.
   --task TEXT                      Something people come to do. Repeatable.
   --avoid TEXT                     Something reviewers must leave alone. Repeatable.
+  --situation TEXT                 A state to cover, such as a failed setup. Repeatable. The seats divide them.
+  --situation-arg TEXT             Launch argument that opens the situation before it, for a macos target.
+  --known-fault TEXT               A fault of this build that reviewers must not blame on the product. Repeatable.
   --project DIR                    Offer PRODUCT.md, DESIGN.md and MOTION.md from this directory.
   --reference FILE                 Offer a text file or image, such as a reference screen. Repeatable.
   --previous FILE                  result.json of an earlier critique to check for fixes.
@@ -43,6 +48,9 @@ Options:
   --platform macos|windows|gnome|kde  Conventions for a desktop target.
   --allow-real-input               Let a macos or desktop target take over the pointer and keyboard.
   --app-arg TEXT                   Launch argument for a macos target. Repeatable.
+  --dark-arg TEXT                  Launch argument that makes a macos app dark. Repeatable.
+  --reset-data                     Clear an Android app's data and permissions before each seat and
+                                   situation. Emulators only.
   --max-must-fix N                 Limit on must-fix issues, 1 to 20. Defaults to 7.
   --timeout-minutes N              Limit for each seat, 1 to 60. Defaults to 15.
   --pi-home DIR                    Pi configuration to use.
@@ -50,7 +58,7 @@ Options:
 Exit codes: 0 ship, 1 changes recommended or usage error, 3 no complete decision.`;
 
 export interface CritiqueArguments {
-  readonly target: string;
+  readonly targets: readonly string[];
   readonly models: readonly string[];
   readonly directorModel: string;
   readonly thinking?: ThinkingLevel;
@@ -65,6 +73,10 @@ export interface CritiqueArguments {
   readonly platform?: string;
   readonly allowRealInput: boolean;
   readonly appArguments: readonly string[];
+  readonly darkArguments: readonly string[];
+  readonly resetData: boolean;
+  readonly situations: readonly Omit<Situation, "id">[];
+  readonly knownFaults: readonly string[];
   readonly maximumMustFix?: number;
   readonly timeoutMinutes?: number;
   readonly piHome?: string;
@@ -85,11 +97,28 @@ const VALUE_OPTIONS = new Set([
   "--output",
   "--platform",
   "--app-arg",
+  "--dark-arg",
+  "--situation",
+  "--situation-arg",
+  "--known-fault",
   "--max-must-fix",
   "--timeout-minutes",
   "--pi-home",
 ]);
-const REPEATABLE = new Set(["--model", "--task", "--avoid", "--reference", "--app-arg"]);
+const REPEATABLE = new Set([
+  "--target",
+  "--model",
+  "--task",
+  "--avoid",
+  "--reference",
+  "--app-arg",
+  "--dark-arg",
+  "--situation",
+  "--known-fault",
+]);
+/** Launch arguments usually start with a dash themselves. */
+const LAUNCH_ARGUMENTS = new Set(["--app-arg", "--dark-arg", "--situation-arg"]);
+const MAXIMUM_SITUATIONS = 40;
 
 function usage(problem: string): never {
   throw new CliUsageError(`${problem}\n\n${UI_CRITIQUE_USAGE}`);
@@ -98,19 +127,31 @@ function usage(problem: string): never {
 export function parseCritiqueArgs(args: readonly string[]): CritiqueArguments {
   const values = new Map<string, string[]>();
   let allowRealInput = false;
+  let resetData = false;
+  const situations: { text: string; arguments: string[] }[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const name = args[index] ?? "";
     if (name === "--allow-real-input") {
       allowRealInput = true;
       continue;
     }
+    if (name === "--reset-data") {
+      resetData = true;
+      continue;
+    }
     const value = args[index + 1];
     if (!VALUE_OPTIONS.has(name)) usage(`Unknown option ${name}`);
-    // Launch arguments usually start with a dash themselves.
-    const dashed = value?.startsWith("--") === true && name !== "--app-arg";
+    const dashed = value?.startsWith("--") === true && !LAUNCH_ARGUMENTS.has(name);
     if (value === undefined || dashed || !value.trim()) {
       usage(`${name} needs a value`);
     }
+    if (name === "--situation-arg") {
+      const situation = situations.at(-1) ?? usage("--situation-arg must follow a --situation");
+      situation.arguments.push(value);
+      index += 1;
+      continue;
+    }
+    if (name === "--situation") situations.push({ text: value, arguments: [] });
     const existing = values.get(name) ?? [];
     if (existing.length > 0 && !REPEATABLE.has(name)) usage(`${name} was given twice`);
     values.set(name, [...existing, value]);
@@ -127,7 +168,12 @@ export function parseCritiqueArgs(args: readonly string[]): CritiqueArguments {
     }
     return value;
   };
-  const target = one("--target") ?? usage("--target is required");
+  const targets = many("--target");
+  if (targets.length === 0) usage("--target is required");
+  if (targets.length > 2) usage("--target accepts one or two targets");
+  if (situations.length > MAXIMUM_SITUATIONS) {
+    usage(`--situation can be given ${MAXIMUM_SITUATIONS} times at most`);
+  }
   const models = many("--model");
   const firstModel = models[0] ?? usage("--model is required");
   const thinking = one("--thinking");
@@ -151,7 +197,7 @@ export function parseCritiqueArgs(args: readonly string[]): CritiqueArguments {
     piHome: one("--pi-home"),
   };
   return {
-    target,
+    targets,
     models,
     directorModel: one("--director-model") ?? firstModel,
     panel,
@@ -160,6 +206,10 @@ export function parseCritiqueArgs(args: readonly string[]): CritiqueArguments {
     references: many("--reference"),
     allowRealInput,
     appArguments: many("--app-arg"),
+    darkArguments: many("--dark-arg"),
+    resetData,
+    situations,
+    knownFaults: many("--known-fault"),
     ...(thinking === undefined ? {} : { thinking }),
     ...(maximumMustFix === undefined ? {} : { maximumMustFix }),
     ...(timeoutMinutes === undefined ? {} : { timeoutMinutes }),
@@ -266,7 +316,7 @@ export async function runUiCritiqueCli(args: readonly string[]): Promise<number>
     return 0;
   }
   const options = parseCritiqueArgs(args);
-  const target = parseTarget(options.target);
+  const targets = options.targets.map(parseTarget);
   if (process.platform === "win32") {
     throw new Error("[UI_CRITIQUE_PLATFORM_UNSUPPORTED] UI critique needs macOS or Linux");
   }
@@ -282,11 +332,17 @@ export async function runUiCritiqueCli(args: readonly string[]): Promise<number>
         );
   const materials = await loadMaterials(options.project, options.references);
   await assertNativeSandboxReady();
-  const source = await driverSource(target, {
-    allowRealInput: options.allowRealInput,
-    appArguments: options.appArguments,
-    ...(options.platform === undefined ? {} : { platform: options.platform }),
-  });
+  const source = await critiqueSource(
+    targets,
+    {
+      allowRealInput: options.allowRealInput,
+      appArguments: options.appArguments,
+      darkArguments: options.darkArguments,
+      resetData: options.resetData,
+      ...(options.platform === undefined ? {} : { platform: options.platform }),
+    },
+    options.situations.some((situation) => situation.arguments.length > 0),
+  );
   const outputDir = await outputDirectory(options.output);
   process.stderr.write(`[PIONEER_UI_CRITIQUE] ${outputDir}\n`);
 
@@ -308,6 +364,8 @@ export async function runUiCritiqueCli(args: readonly string[]): Promise<number>
       panel: options.panel,
       tasks: options.tasks,
       avoid: options.avoid,
+      situations: options.situations,
+      knownFaults: options.knownFaults,
       materials,
       signal: controller.signal,
       onProgress: (message) => process.stderr.write(`${message}\n`),
@@ -329,6 +387,15 @@ export async function runUiCritiqueCli(args: readonly string[]): Promise<number>
           mustFix: count("must-fix"),
           shouldFix: count("should-fix"),
           polish: count("polish"),
+          notReviewed: {
+            screens: result.unreached.map(({ name }) => name),
+            situations: result.coverage
+              .filter(({ status }) => status !== "covered")
+              .map(({ id, status }) => `${id} ${status}`),
+            earlierIssues: result.recheck
+              .filter(({ status }) => status === "untested")
+              .map(({ issueId }) => issueId),
+          },
           report: path.join(outputDir, "report.md"),
           result: path.join(outputDir, "result.json"),
         },

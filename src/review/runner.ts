@@ -97,7 +97,13 @@ import {
   retainReviewResumeArchive,
   rollbackReviewResumeArchiveToPriorAttempt,
 } from "./resume-archive.js";
-import { rpcOutputLimitDiagnostic, validateRpcOutputBytes } from "./rpc-limits.js";
+import {
+  MAX_RPC_IMAGE_LINE_CHARACTERS,
+  MAX_RPC_RAW_BYTES,
+  rpcImageBytes,
+  rpcOutputLimitDiagnostic,
+  validateRpcOutputBytes,
+} from "./rpc-limits.js";
 import { completeReviewRpc } from "./rpc-outcome.js";
 import {
   openReviewWorkLog,
@@ -181,6 +187,8 @@ export interface ResumeReviewRequest {
   readonly controllerScratchBase?: string;
 }
 
+/** Pi marks an image in a message this way. */
+const IMAGE_MARK = /"type"\s*:\s*"image"/;
 const WINDOWS_WARNING =
   "Windows review execution is unsandboxed. Read-only behavior and path restrictions are instructions, not operating-system security boundaries.";
 const REVIEW_CLEANUP_ERROR =
@@ -1287,6 +1295,14 @@ export async function runReviewRpc(
       ...(child.pid === undefined ? {} : { pid: child.pid }),
       timeoutMs,
     });
+    let imageBytes = 0;
+    /** Text since the last line break. A line with images arrives in hundreds of parts. */
+    let partial: string[] = [];
+    let partialLength = 0;
+    let partialTail = "";
+    let partialHasImage = false;
+    /** What the model and Pi produced, without the images that Pi repeats. */
+    const countedBytes = (): number => stdoutBytes - imageBytes;
     const consume = (): void => {
       for (;;) {
         const newline = stdout.indexOf("\n");
@@ -1303,6 +1319,7 @@ export async function runReviewRpc(
         }
         if (typeof event !== "object" || event === null) continue;
         const record = event as Record<string, unknown>;
+        imageBytes += rpcImageBytes(record);
         const eventSummary = summarizePiEvent(record, workLogSecrets);
         lastPiEvent =
           typeof eventSummary.eventType === "string" ? eventSummary.eventType : "unrecognized";
@@ -1413,22 +1430,45 @@ export async function runReviewRpc(
     child.stdout.on("data", (chunk: Buffer) => {
       if (!acceptRpcEvents || terminalFailure !== undefined || timedOut) return;
       stdoutBytes += chunk.length;
+      const text = stdoutDecoder.write(chunk);
+      partial.push(text);
+      if (text.includes("\n")) {
+        stdout += partial.join("");
+        partial = [];
+        consume();
+        if (terminalFailure !== undefined) return;
+        partialLength = stdout.length;
+        partialTail = stdout.slice(-32);
+        partialHasImage = IMAGE_MARK.test(stdout);
+      } else {
+        partialLength += text.length;
+        // The mark can be split between two chunks.
+        partialHasImage ||= IMAGE_MARK.test(partialTail + text);
+        partialTail = (partialTail + text).slice(-32);
+      }
+      const counted = countedBytes();
+      // Until a line is complete, its images are not known. Wait for it if it has any.
+      const holdsImage =
+        partialHasImage &&
+        counted - partialLength <= maxRpcOutputBytes &&
+        partialLength <= MAX_RPC_IMAGE_LINE_CHARACTERS;
       for (const threshold of [0.75, 0.9]) {
-        if (!nearLimitReported.has(threshold) && stdoutBytes >= maxRpcOutputBytes * threshold) {
+        if (
+          !holdsImage &&
+          !nearLimitReported.has(threshold) &&
+          counted >= maxRpcOutputBytes * threshold
+        ) {
           nearLimitReported.add(threshold);
           recordWorkLog("pi_rpc_near_limit", {
-            rpcBytes: stdoutBytes,
+            rpcBytes: counted,
             rpcLimitBytes: maxRpcOutputBytes,
             threshold,
           });
         }
       }
-      if (stdoutBytes > maxRpcOutputBytes) {
+      if ((counted > maxRpcOutputBytes && !holdsImage) || stdoutBytes > MAX_RPC_RAW_BYTES) {
         terminate(new Error(rpcOutputLimitDiagnostic(maxRpcOutputBytes)));
-        return;
       }
-      stdout += stdoutDecoder.write(chunk);
-      consume();
     });
     child.stderr.on("data", (chunk: Buffer) => {
       stderrBytes += chunk.length;
@@ -1470,7 +1510,8 @@ export async function runReviewRpc(
     child.once("close", (code, signal) => {
       if (settled) return;
       if (terminalFailure === undefined && !timedOut) {
-        stdout += stdoutDecoder.end();
+        stdout += partial.join("") + stdoutDecoder.end();
+        partial = [];
         consume();
       }
       if (containmentLost) {

@@ -28,9 +28,13 @@ const scores = {
   platform: 3,
   adaptivity: null,
 };
+const screens = [{ name: "Editor", score: 3, note: "Plain.", evidence: ["visual-01"] }];
 const review = {
   summary: "Calm, but slow to use.",
   scores,
+  screens,
+  coverage: [],
+  unreached: [],
   findings: [finding],
   strengths: [{ title: "Clear type", evidence: ["visual-01"] }],
   untested: [],
@@ -51,6 +55,10 @@ const direction = {
   verdict: "refine",
   thesis: "One clear action per screen.",
   scores,
+  screens,
+  coverage: [],
+  unreached: [],
+  missing: [{ title: "A point of view", description: "Show the last note at launch." }],
   issues: [issue],
   rejected: [{ candidates: ["visual-f2"], reason: "Fixture data." }],
   keep: ["Type scale"],
@@ -142,6 +150,29 @@ function refusal(parse: () => unknown): string {
   }
   throw new Error("the submission was accepted");
 }
+
+describe("coverage", () => {
+  const known = new Set(["visual-01"]);
+  const assigned = new Set(["s1", "s2"]);
+  const covered = { id: "s1", status: "covered", evidence: ["visual-01"], note: "Opened it." };
+  const skipped = { id: "s2", status: "skipped", evidence: [], note: "No calls left." };
+
+  it("requires an answer for every assigned situation", () => {
+    const parse = (coverage: object[]) =>
+      parseReview({ ...review, coverage }, known, GUIDELINES, assigned);
+    expect(parse([covered, skipped]).coverage).toHaveLength(2);
+    expect(() => parse([covered])).toThrow(/s2/);
+    expect(() => parse([covered, { ...skipped, id: "s9" }])).toThrow(/s9/);
+    expect(() => parse([{ ...covered, evidence: [] }, skipped])).toThrow(/evidence/);
+  });
+
+  it("requires a score per screen and something to add", () => {
+    expect(() => parseReview({ ...review, screens: [] }, known, GUIDELINES)).toThrow(/screens/);
+    const half = { ...review, screens: [{ ...screens[0], score: 2.5 }] };
+    expect(() => parseReview(half, known, GUIDELINES)).toThrow(/whole number/);
+    expect(() => parseDirection({ ...direction, missing: [] }, rules)).toThrow(/missing/);
+  });
+});
 
 describe("refused submissions", () => {
   it("lists every problem in a review, with the limit or the allowed values", () => {

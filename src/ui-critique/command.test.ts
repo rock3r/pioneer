@@ -10,7 +10,7 @@ const base = ["--target", "http://localhost:3000", "--model", "a/one"];
 describe("ui-critique arguments", () => {
   it("defaults to the full panel and reuses the first model for the director", () => {
     const parsed = parseCritiqueArgs(base);
-    expect(parsed.panel).toHaveLength(6);
+    expect(parsed.panel).toHaveLength(7);
     expect(parsed.directorModel).toBe("a/one");
     expect(parsed.models).toEqual(["a/one"]);
   });
@@ -92,4 +92,20 @@ it("accepts launch arguments that start with a dash", () => {
     ...["--app-arg", "--demo", "--app-arg", "-Size"],
   ]);
   expect(parsed.appArguments).toEqual(["--demo", "-Size"]);
+});
+
+it("reads two targets, and ties launch arguments to the situation before them", () => {
+  const base = ["--target", "macos:app.test", "--model", "a/b"];
+  const parsed = parseCritiqueArgs([
+    ...[...base, "--target", "android:app.test", "--reset-data"],
+    ...["--situation", "Offline", "--situation-arg", "--state", "--situation-arg", "offline"],
+    ...["--situation", "No phone", "--known-fault", "Clock is stuck"],
+  ]);
+  expect(parsed.targets).toHaveLength(2);
+  expect(parsed.resetData).toBe(true);
+  expect(parsed.situations).toEqual([
+    { text: "Offline", arguments: ["--state", "offline"] },
+    { text: "No phone", arguments: [] },
+  ]);
+  expect(() => parseCritiqueArgs([...base, "--situation-arg", "--x"])).toThrow(/must follow/);
 });

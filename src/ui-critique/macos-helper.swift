@@ -75,6 +75,8 @@ func assign(_ element: AXUIElement, _ name: String, _ value: CFTypeRef) throws {
 
 // MARK: The app
 
+typealias Window = (id: CGWindowID, frame: CGRect, layer: Int, name: String)
+
 struct Target {
   let app: NSRunningApplication
   let ax: AXUIElement
@@ -104,7 +106,7 @@ struct Target {
   }
 
   /// The app's visible windows, front to back.
-  func windows(onScreen: Bool = true) -> [(id: CGWindowID, frame: CGRect, layer: Int)] {
+  func windows(onScreen: Bool = true) -> [Window] {
     let list = CGWindowListCopyWindowInfo(onScreen ? [.optionOnScreenOnly] : [.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
     return list.compactMap { entry in
       guard entry[kCGWindowOwnerPID as String] as? pid_t == pid,
@@ -114,7 +116,7 @@ struct Target {
         entry[kCGWindowAlpha as String] as? Double ?? 1 > 0, rect.width >= 40, rect.height >= 20,
         !isMenuBar(rect)
       else { return nil }
-      return (id, rect, entry[kCGWindowLayer as String] as? Int ?? 0)
+      return (id, rect, entry[kCGWindowLayer as String] as? Int ?? 0, entry[kCGWindowName as String] as? String ?? "")
     }
   }
 
@@ -144,9 +146,15 @@ struct Target {
     for _ in 0..<(statusItem == nil ? 20 : 6) where isElsewhere { await wait(500) }
   }
 
-  /// The front window that Accessibility also knows.
-  func front() -> (id: CGWindowID, frame: CGRect, layer: Int)? {
+  /// The window to work with: one that opened since the choice, then the chosen one, then the front
+  /// window that Accessibility also knows.
+  func front() -> Window? {
     let visible = windows()
+    if let chosen = option("window-id").flatMap(CGWindowID.init) {
+      let known = Set((option("known") ?? "").split(separator: ",").compactMap { CGWindowID($0) })
+      if let opened = visible.first(where: { !known.contains($0.id) && surface(at: $0.frame) != nil }) { return opened }
+      if let match = visible.first(where: { $0.id == chosen }) { return match }
+    }
     return visible.first { surface(at: $0.frame) != nil } ?? visible.first
   }
 
@@ -335,7 +343,16 @@ func capture() async throws {
     result["elsewhere"] = target.isElsewhere
     return try emit(result)
   }
-  result["windows"] = target.windows().count
+  let visible = target.windows()
+  result["windows"] = visible.count
+  result["windowId"] = String(front.id)
+  result["open"] = visible.map { window -> [String: Any] in
+    let surface = target.surface(at: window.frame)?.element
+    let kind = surface.map(role) ?? ""
+    let fallback = kind == "AXSheet" ? "Sheet" : kind == "AXPopover" ? "Popover" : ""
+    let title = window.name.isEmpty ? surface.map(label) ?? "" : window.name
+    return ["id": String(window.id), "title": title.isEmpty ? fallback : title]
+  }
   result["frame"] = json(front.frame)
   let content = try await patiently { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
   guard let window = content.windows.first(where: { $0.windowID == front.id && $0.owningApplication?.processID == target.pid }) else {
@@ -404,6 +421,28 @@ func press() async throws {
     return try emit(["done": false])
   }
   try emit(["done": true])
+}
+
+/// Presses whatever Accessibility finds at a point of the app, even in a covered window.
+func pressAt() async throws {
+  let target = try Target()
+  var hit: AXUIElement?
+  guard AXUIElementCopyElementAtPosition(target.ax, Float(try number("x")), Float(try number("y")), &hit) == .success else {
+    return try emit(["done": false])
+  }
+  var node = hit
+  // Text inside a button is hit first. Go up a little, but never as far as a whole window.
+  for _ in 0..<4 {
+    guard let current = node, !["AXWindow", "AXSheet", "AXApplication", "AXToolbar"].contains(role(current)) else { break }
+    if actions(current).contains("AXPress") {
+      // macOS gives window titles a press action that does nothing.
+      if role(current) == "AXStaticText" { break }
+      try perform(current, "AXPress")
+      return try emit(["done": true])
+    }
+    node = element(current, "AXParent")
+  }
+  try emit(["done": false])
 }
 
 func keyboard() async throws {
@@ -486,7 +525,12 @@ func windowName(_ window: AXUIElement) -> String {
 func resize() async throws {
   let target = try Target()
   let wanted = option("window")
-  guard let window = elements(target.ax, "AXWindows").first(where: { string($0, "AXSubrole") == "AXStandardWindow" && settable($0, "AXSize") && (wanted == nil || windowName($0) == wanted) }) else {
+  let resizable = elements(target.ax, "AXWindows").filter {
+    string($0, "AXSubrole") == "AXStandardWindow" && settable($0, "AXSize") && (wanted == nil || windowName($0) == wanted)
+  }
+  // Prefer the window that the reviewer is looking at.
+  let shown = target.front().map(\.frame)
+  guard let window = resizable.first(where: { frame($0) == shown }) ?? resizable.first else {
     throw Failure(message: "The app has no window that can be resized")
   }
   let previous = frame(window)
@@ -550,7 +594,7 @@ final class Recorder: NSObject, SCRecordingOutputDelegate {
 func record() async throws {
   let target = try Target()
   guard let front = target.front() else { throw Failure(message: "The app has no open window") }
-  let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+  let content = try await patiently { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
   let middle = CGPoint(x: front.frame.midX, y: front.frame.midY)
   guard let app = content.applications.first(where: { $0.processID == target.pid }),
     let display = content.displays.first(where: { $0.frame.contains(middle) })
@@ -598,6 +642,7 @@ func record() async throws {
       case "quit": try await quit()
       case "capture": try await capture()
       case "press": try await press()
+      case "press-at": try await pressAt()
       case "keyboard": try await keyboard()
       case "scroll": try await scroll()
       case "slide": try await slide()

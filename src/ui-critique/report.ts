@@ -1,4 +1,4 @@
-import type { Direction, PersonaReview } from "./contract.js";
+import type { Direction, PersonaReview, SituationCoverage } from "./contract.js";
 import { AREAS, type DirectedIssue, PRIORITIES, type RESULT_SCHEMA_VERSION } from "./contract.js";
 import type { UiPlatform } from "./driver.js";
 import { CRAFT_GUIDELINES, platformGuide } from "./guidelines.js";
@@ -21,16 +21,32 @@ export interface CritiqueIssue extends DirectedIssue {
 }
 
 export interface UiCritiqueResult
-  extends Pick<Direction, "scores" | "rejected" | "keep" | "signatureMoves" | "recheck"> {
+  extends Pick<
+    Direction,
+    | "scores"
+    | "screens"
+    | "unreached"
+    | "missing"
+    | "rejected"
+    | "keep"
+    | "signatureMoves"
+    | "recheck"
+  > {
   readonly schemaVersion: typeof RESULT_SCHEMA_VERSION;
   readonly runId: string;
   readonly createdAt: string;
   /** Partial means a seat is missing. Incomplete means there is no decision. */
   readonly status: "complete" | "partial" | "incomplete";
   readonly platform: UiPlatform;
+  /** Present when the run covered devices of different platforms. */
+  readonly platforms?: readonly UiPlatform[];
   readonly target: string;
   readonly verdict: Direction["verdict"] | null;
   readonly thesis: string;
+  readonly coverage: readonly (SituationCoverage & {
+    readonly situation: string;
+    readonly seat: string;
+  })[];
   readonly issues: readonly CritiqueIssue[];
   readonly candidates: readonly Candidate[];
   readonly seats: readonly SeatOutcome[];
@@ -62,16 +78,16 @@ export function renderReport(result: UiCritiqueResult): string {
   const files = new Map(result.evidence.map(({ id, file }) => [id, file]));
   const cite = (ids: readonly string[]): string =>
     ids.map((id) => `[${id}](${files.get(id) ?? ""})`).join(", ");
+  const guides = (result.platforms ?? [result.platform]).map(platformGuide);
   const sources = new Map(
-    [...CRAFT_GUIDELINES, ...platformGuide(result.platform).guidelines].map((guideline) => [
-      guideline.id,
-      guideline.source,
-    ]),
+    [...CRAFT_GUIDELINES, ...guides.flatMap(({ guidelines }) => [...guidelines])].map(
+      (guideline) => [guideline.id, guideline.source],
+    ),
   );
   const lines: string[] = [
     "# UI critique",
     "",
-    `**${result.verdict === null ? "No decision" : (result.verdict[0]?.toUpperCase() ?? "") + result.verdict.slice(1)}** for ${plain(result.target)} (${platformGuide(result.platform).name}).`,
+    `**${result.verdict === null ? "No decision" : (result.verdict[0]?.toUpperCase() ?? "") + result.verdict.slice(1)}** for ${plain(result.target)} (${guides.map(({ name }) => name).join("; ")}).`,
     "",
     ...(result.thesis ? [plain(result.thesis), ""] : []),
   ];
@@ -81,6 +97,58 @@ export function renderReport(result: UiCritiqueResult): string {
       `This critique is ${result.status}. Missing: ${failed.map((seat) => `${seat.name} (${plain(seat.error ?? "failed")})`).join("; ")}`,
       "",
     );
+  }
+  const open = result.coverage.filter(({ status }) => status !== "covered");
+  const unchecked = result.recheck.filter(({ status }) => status === "untested");
+  if (result.unreached.length + open.length + unchecked.length > 0) {
+    lines.push(
+      "## Not reviewed",
+      "",
+      "The verdict and the scores say nothing about these parts.",
+      "",
+      ...result.unreached.map(({ name, reason }) => `- **${plain(name)}:** ${plain(reason)}`),
+      ...open.map(
+        ({ id, situation, status, note }) =>
+          `- **Situation ${id}, ${status}:** ${plain(situation)}. ${plain(note)}`,
+      ),
+      ...(unchecked.length === 0
+        ? []
+        : [
+            `- **Earlier issues not checked:** ${unchecked.map(({ issueId }) => issueId).join(", ")}`,
+          ]),
+      "",
+    );
+  }
+  if (result.missing.length > 0) {
+    lines.push(
+      "## What to add",
+      "",
+      ...result.missing.map((item) => `- **${plain(item.title)}:** ${plain(item.description)}`),
+      "",
+    );
+  }
+  if (result.screens.length > 0) {
+    lines.push("## Screens", "", "| Screen | Score (1 to 5) | Why |", "| --- | --- | --- |");
+    for (const screen of [...result.screens].sort((one, other) => one.score - other.score)) {
+      lines.push(
+        `| ${plain(screen.name)} | ${screen.score} | ${plain(screen.note)} ${cite(screen.evidence)} |`,
+      );
+    }
+    lines.push("");
+  }
+  if (result.coverage.length > 0) {
+    lines.push(
+      "## Situations",
+      "",
+      "| Situation | Result | Seat | Notes |",
+      "| --- | --- | --- | --- |",
+    );
+    for (const entry of result.coverage) {
+      lines.push(
+        `| ${entry.id}: ${plain(entry.situation)} | ${entry.status} | ${entry.seat} | ${plain(entry.note)} ${cite(entry.evidence)} |`,
+      );
+    }
+    lines.push("");
   }
   if (result.recheck.length > 0) {
     lines.push("## Earlier issues", "");
@@ -131,6 +199,9 @@ export function renderReport(result: UiCritiqueResult): string {
   for (const seat of result.seats) {
     lines.push(
       `- **${seat.name}** (${plain(seat.model)}, ${seat.captures} captures): ${plain(seat.review?.summary ?? seat.error ?? "decided the outcome")}`,
+      ...(seat.review?.unreached.map(
+        ({ name, reason }) => `  - Could not open ${plain(name)}: ${plain(reason)}`,
+      ) ?? []),
       ...(seat.review?.untested.map((item) => `  - Not tested: ${plain(item)}`) ?? []),
     );
   }

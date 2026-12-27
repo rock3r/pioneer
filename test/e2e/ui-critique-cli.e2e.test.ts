@@ -47,9 +47,9 @@ process.stdin.once("data", async (bytes) => {
   if (!after.content[0].text.includes("Saved")) throw new Error("the tap had no effect");
   await call("look");
   if (seat === "reviewer") {
-    await call("submit", { summary: "Plain.", scores, strengths: [], untested: [], findings: [{ title: "Weak title", area: "visual", severity: "minor", evidence: ["visual-01"], observation: "o", impact: "i", recommendation: "r" }] });
+    await call("submit", { summary: "Plain.", scores, screens: [{ name: "Notes", score: 3, note: "Plain", evidence: ["visual-01"] }], coverage: [], unreached: [], strengths: [], untested: [], findings: [{ title: "Weak title", area: "visual", severity: "minor", evidence: ["visual-01"], observation: "o", impact: "i", recommendation: "r" }] });
   } else {
-    await call("submit", { verdict: "ship", thesis: "Good.", scores, issues: [], keep: [], signatureMoves: [], recheck: [], rejected: [{ candidates: ["visual-f1"], reason: "Matter of taste." }] });
+    await call("submit", { verdict: "ship", thesis: "Good.", scores, screens: [{ name: "Notes", score: 3, note: "Plain", evidence: ["director-01"] }], coverage: [], unreached: [], missing: [{ title: "Character", description: "Add some." }], issues: [], keep: [], signatureMoves: [], recheck: [], rejected: [{ candidates: ["visual-f1"], reason: "Matter of taste." }] });
   }
   console.log(JSON.stringify({ type: "message_end", message: { role: "assistant", content: "Done" } }));
   console.log(JSON.stringify({ type: "agent_settled" }));

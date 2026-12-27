@@ -237,4 +237,64 @@ describe("macOS driver", () => {
     expect(calls.at(-1)).toContain("press --pid 7 --bundle app.test --path w0.1 --role AXButton");
     await driver.close();
   }, 10_000);
+
+  it("shows a covered window that the reviewer chooses, until it closes", async () => {
+    let open = [
+      { id: "1", title: "Main" },
+      { id: "2", title: "Settings" },
+    ];
+    const { calls, run } = fake({
+      launch: () => launched,
+      capture: (args) => ({
+        windows: open.length,
+        windowId: args.includes("--window-id") ? "2" : "1",
+        open,
+        frame,
+        nodes: [],
+        commands: [],
+      }),
+    });
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await driver.launch();
+    const [other] = (await driver.capture()).elements;
+    expect(other).toMatchObject({ role: "OtherWindow", name: "Settings" });
+    await driver.tap({ point: { x: 0, y: 0 }, element: other as never });
+    await driver.capture();
+    expect(calls.at(-1)).toContain("--window-id 2 --known 1,2");
+    open = [{ id: "1", title: "Main" }];
+    await driver.capture();
+    await driver.capture();
+    expect(calls.at(-1)).not.toContain("--window-id");
+    await driver.close();
+  }, 10_000);
+
+  it("presses what Accessibility finds at a point before it asks for the pointer", async () => {
+    let found = true;
+    const { calls, run } = fake({
+      launch: () => launched,
+      capture: () => ({ windows: 1, frame, nodes: [], commands: [] }),
+      "press-at": () => ({ done: found }),
+    });
+    const driver = await createMacosDriver({ app: "app.test", run });
+    await driver.launch();
+    await driver.capture();
+    await driver.tap({ point: { x: 5, y: 6 } });
+    expect(calls.at(-1)).toContain("press-at --pid 7 --bundle app.test --x 105 --y 106");
+    found = false;
+    await expect(driver.tap({ point: { x: 5, y: 6 } })).rejects.toThrow(/nothing to press/);
+    await driver.close();
+  }, 10_000);
+
+  it("starts situations and dark appearance through launch arguments", async () => {
+    const { calls, run } = fake({ launch: () => launched });
+    const options = { app: "app.test", arguments: ["--demo"], darkArguments: ["--dark"], run };
+    const driver = await createMacosDriver(options);
+    await driver.launch({ fresh: true, arguments: ["--state", "offline"] });
+    expect(calls.at(-1)).toBe("launch --app app.test -- --demo --state offline");
+    await driver.configure({ appearance: "dark" });
+    expect(calls.at(-1)).toBe("launch --app app.test -- --demo --state offline --dark");
+    await driver.launch({ fresh: true });
+    expect(calls.at(-1)).toBe("launch --app app.test -- --demo");
+    await driver.close();
+  }, 10_000);
 });

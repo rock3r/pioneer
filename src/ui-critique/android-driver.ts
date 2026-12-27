@@ -21,6 +21,8 @@ export interface AndroidDriverOptions {
   readonly serial: string;
   readonly packageName: string;
   readonly run?: CommandRunner;
+  /** Clear the app's data and permissions before each fresh start. Emulators only. */
+  readonly resetData?: boolean;
 }
 
 const VIEWPORT_DP: Readonly<Record<Viewport, readonly [number, number]>> = {
@@ -430,7 +432,16 @@ export async function createAndroidDriver(options: AndroidDriverOptions): Promis
       back: true,
       motion: true,
     },
-    async launch() {
+    async launch(start) {
+      if (start?.fresh === true && options.resetData === true) {
+        const cleared = await shell("pm", "clear", packageName);
+        if (!/success/i.test(cleared)) {
+          throw new UiDriverError(
+            "UI_CRITIQUE_RESET_FAILED",
+            `Android could not clear the data of ${packageName}`,
+          );
+        }
+      }
       const resolved = await shell(
         "cmd",
         "package",

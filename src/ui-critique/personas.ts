@@ -51,6 +51,13 @@ export const PERSONAS: readonly Persona[] = [
     brief:
       "You have designed for this platform for years and notice at once when something was ported. Check navigation, back behavior, system surfaces, standard controls, input methods and every window size the target supports. Separate a deliberate departure that serves people from a mistake.",
   },
+  {
+    id: "identity",
+    name: "Product and brand director",
+    focus: ["visual", "usability"],
+    brief:
+      "You make products that people remember and choose. Look for what is missing, not for what to tidy: a point of view, a moment worth showing to a friend, a detail that only this product could have, a capability people will expect. Cover the title on each main screen in your mind and ask whether you would still know which product it is. Compare the screens with each other and name those that got less care than the best one. Your findings say what to add or make bolder, where, and why it fits this product. Leave deletions to the other seats.",
+  },
 ];
 
 export const QUICK_PANEL: readonly string[] = ["visual", "newcomer", "platform"];
