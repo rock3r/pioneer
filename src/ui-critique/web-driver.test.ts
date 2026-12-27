@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -6,6 +7,7 @@ import { createServer as createSecureServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createSecureContext } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { UiDriver } from "./driver.js";
 import { analyzeMotion } from "./motion.js";
@@ -203,6 +205,25 @@ describe.skipIf(identity === undefined)("web driver with a local HTTPS server", 
       server.close();
     }
   }, 60_000);
+
+  it("reads the certificate that the server has for this host name", async () => {
+    const named = selfSigned();
+    const server = createSecureServer({
+      ...identity,
+      SNICallback: (_name, done) => done(null, createSecureContext(named)),
+    });
+    await new Promise<void>((resolve) => server.listen(0, "localhost", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const key = new X509Certificate(named?.cert ?? "").publicKey;
+      const pin = createHash("sha256").update(key.export({ type: "spki", format: "der" }));
+      expect(await localCertificatePin(new URL(`https://localhost:${port}/`))).toBe(
+        pin.digest("base64"),
+      );
+    } finally {
+      server.close();
+    }
+  }, 20_000);
 
   it("pins only certificates of this computer", async () => {
     expect(await localCertificatePin(new URL("https://example.com/"))).toBeUndefined();

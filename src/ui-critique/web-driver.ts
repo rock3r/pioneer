@@ -435,6 +435,8 @@ export async function localCertificatePin(target: URL): Promise<string | undefin
     const socket = connectTls({
       host: target.hostname.replace(/^\[|\]$/g, ""),
       port: Number(target.port || 443),
+      // Chrome names the host too, and a server can choose its certificate by that. IPs have no name.
+      ...(target.hostname === "localhost" ? { servername: target.hostname } : {}),
       // Only the certificate is read here. Nothing is sent.
       rejectUnauthorized: false,
     });
