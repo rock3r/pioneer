@@ -31,6 +31,8 @@ export interface EarlierRun {
   readonly fingerprint: string;
   readonly reviews: ReadonlyMap<string, FinishedSeat>;
   readonly evidence: readonly Evidence[];
+  /** Captures that show the name of the computer or its user. */
+  readonly revealing: readonly string[];
 }
 
 /**
@@ -55,7 +57,10 @@ export async function saveProgress(directory: string, run: EarlierRun): Promise<
     ...seat,
     evidence: run.evidence
       .filter((entry) => entry.id.startsWith(`${id}-`))
-      .map(({ file: _file, ...entry }) => entry),
+      .map(({ file: _file, ...entry }) => ({
+        ...entry,
+        private: run.revealing.includes(entry.id),
+      })),
   }));
   const content = { schemaVersion: SCHEMA_VERSION, fingerprint: run.fingerprint, seats };
   const temporary = path.join(directory, `${FILE}.new`);
@@ -88,6 +93,7 @@ export async function loadEarlierRun(directory: string): Promise<EarlierRun> {
   const guidelines = guidelineIds(PLATFORMS);
   const reviews = new Map<string, FinishedSeat>();
   const evidence: Evidence[] = [];
+  const revealing: string[] = [];
   for (const seat of records(progress.seats)) {
     const id = String(seat.id);
     const own: string[] = [];
@@ -101,6 +107,7 @@ export async function loadEarlierRun(directory: string): Promise<EarlierRun> {
         throw unusable(`the evidence of seat ${id} is incomplete`);
       }
       own.push(capture);
+      if (entry.private === true) revealing.push(capture);
       evidence.push({ id: capture, kind, file: picture, caption: String(entry.caption) });
     }
     const review = isRecord(seat.review) ? seat.review : {};
@@ -112,7 +119,7 @@ export async function loadEarlierRun(directory: string): Promise<EarlierRun> {
     });
   }
   if (reviews.size === 0) throw unusable("no reviewer finished");
-  return { fingerprint: String(progress.fingerprint), reviews, evidence };
+  return { fingerprint: String(progress.fingerprint), reviews, evidence, revealing };
 }
 
 /** Copies the pictures, so the new result does not depend on the earlier directory. */

@@ -211,7 +211,7 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
   await mkdir(evidenceDir, { mode: 0o700 });
   const workLog = await openDeepReviewWorkLog(path.join(request.outputDir, "work-log.jsonl"));
   const evidence = new Map<string, Evidence>();
-  const revealing: string[] = [];
+  const revealing: string[] = [...(earlier?.revealing ?? [])];
   const warnings: string[] = [];
   const previous = request.previous ?? [];
   const situations: readonly Situation[] = (request.situations ?? []).map((situation, index) => ({
@@ -236,6 +236,7 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
           fingerprint,
           reviews: finishedSeats,
           evidence: [...evidence.values()],
+          revealing,
         }),
     );
     await saving;

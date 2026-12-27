@@ -428,6 +428,37 @@ describe("runUiCritique", () => {
     expect(result.status).toBe("complete");
   });
 
+  it("keeps the warning about private names when a run is continued", async () => {
+    const { value } = source();
+    const first = await request({ panel: ["visual"], privateNames: ["Ada's Mac"] });
+    const named = {
+      role: "text",
+      name: "Ada's Mac",
+      bounds: { x: 0, y: 0, width: 5, height: 5 },
+      interactive: false,
+      states: [],
+    };
+    await runUiCritique({
+      ...first,
+      source: {
+        ...value,
+        open: async () => {
+          const driver = await value.open();
+          const capture = async () => ({ ...(await driver.capture()), elements: [named] });
+          return { ...driver, capture };
+        },
+      },
+      actor: actor({ directorFails: true }),
+    });
+    const earlier = await loadEarlierRun(first.outputDir);
+    const result = await runUiCritique({
+      ...(await request({ panel: ["visual"], privateNames: ["Ada's Mac"], earlier })),
+      source: value,
+      actor: actor(),
+    });
+    expect(result.warnings.join(" ")).toMatch(/Private names: visual-01/);
+  });
+
   it("does not continue with another target or other launch arguments", async () => {
     const situations = [{ text: "Offline", arguments: ["--offline"] }];
     const first = await request({ situations });
