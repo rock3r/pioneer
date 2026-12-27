@@ -88,7 +88,7 @@ The new report starts with the state of each earlier issue.
 
 ## If something goes wrong
 
-- **Exit code 3** means a reviewer or the decision is missing. The report names it. Run the same command again with `--continue` and the old output directory, and Pioneer repeats only what is missing. A slow model may need `--timeout-minutes 30`.
+- **Exit code 3** means a reviewer or the decision is missing. The report names it. Run the same command again, also after you stopped a run yourself, with `--continue` and the old output directory, and Pioneer repeats only what is missing. A slow model may need `--timeout-minutes 30`.
 - **"Private names"** in the warnings means that a picture shows the name of your computer or your user. Use a test account, and check the pictures before you share the report.
 - **`UI_CRITIQUE_MODEL_BLIND`** means the model cannot see images. Choose another one.
 - **`UI_CRITIQUE_RESTORE_FAILED`** names device settings that Pioneer changed and could not put back.

@@ -14,7 +14,13 @@ import {
   type Scores,
 } from "./contract.js";
 import { pause, type UiDriver, type UiDriverSource } from "./driver.js";
-import { adoptEvidence, type EarlierRun } from "./earlier-run.js";
+import {
+  adoptEvidence,
+  type EarlierRun,
+  type FinishedSeat,
+  runFingerprint,
+  saveProgress,
+} from "./earlier-run.js";
 import { guidelineIds, platformGuide } from "./guidelines.js";
 import { PERSONAS, type Persona } from "./personas.js";
 import {
@@ -187,6 +193,18 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
   }
   if (request.models.length === 0) throw new Error("[UI_CRITIQUE_MODEL_MISSING] Name a model");
 
+  const { earlier } = request;
+  const fingerprint = runFingerprint({
+    target: request.source.identity ?? "",
+    panel: request.panel,
+    situations: request.situations ?? [],
+  });
+  if (earlier !== undefined && earlier.fingerprint !== fingerprint) {
+    throw new Error(
+      "[UI_CRITIQUE_CONTINUE_MISMATCH] Use the same targets, launch arguments, panel and situations as the earlier run",
+    );
+  }
+
   const runId = randomBytes(3).toString("hex");
   const evidenceDir = path.join(request.outputDir, "evidence");
   await mkdir(request.outputDir, { mode: 0o700 });
@@ -201,28 +219,27 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
     id: `s${index + 1}`,
   }));
   const assignments = divideSituations(personas, situations);
-  const { earlier } = request;
-  if (earlier !== undefined) {
-    const same = (one: readonly string[], other: readonly string[]): boolean =>
-      JSON.stringify(one) === JSON.stringify(other);
-    if (
-      !same(earlier.panel, request.panel) ||
-      !same(
-        earlier.situations,
-        situations.map(({ text }) => text),
-      )
-    ) {
-      throw new Error(
-        "[UI_CRITIQUE_CONTINUE_MISMATCH] Use the same panel and situations as the earlier run",
-      );
-    }
-  }
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   /** Set once a device keeps settings that would distort every later seat. */
   let unrestored: string | undefined;
   let warnedPrivate = false;
   let description = "";
   let platforms: readonly UiDriver["platform"][] = ["web"];
+
+  const finishedSeats = new Map<string, FinishedSeat>(earlier?.reviews);
+  let saving: Promise<void> = Promise.resolve();
+  /** Saves finished reviews at once, so stopping the run does not lose them. */
+  const checkpoint = async (): Promise<void> => {
+    saving = saving.then(
+      async () =>
+        await saveProgress(request.outputDir, {
+          fingerprint,
+          reviews: finishedSeats,
+          evidence: [...evidence.values()],
+        }),
+    );
+    await saving;
+  };
 
   const runSeat = async <T>(
     seat: CritiqueSeat,
@@ -262,9 +279,6 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
         ...new Set(driver.devices?.map(({ platform }) => platform) ?? [driver.platform]),
       ];
       description = driver.description;
-      if (earlier !== undefined && earlier.target !== description) {
-        throw new Error("[UI_CRITIQUE_CONTINUE_MISMATCH] The earlier run had another target");
-      }
       const guidelines = guidelineIds(platforms);
       const current = new CritiqueSession({
         driver,
@@ -357,8 +371,8 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
 
   try {
     if (earlier !== undefined) {
-      description = earlier.target;
       for (const entry of await adoptEvidence(earlier, evidenceDir)) evidence.set(entry.id, entry);
+      await checkpoint();
     }
     const settled = await runWithBoundedConcurrency<{
       persona: Persona;
@@ -383,6 +397,11 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
           (value, known, guidelines) =>
             parseReview(value, known, guidelines, new Set(assigned.map(({ id }) => id))),
         );
+        if (outcome.value !== undefined) {
+          const { value: review, captures } = outcome;
+          finishedSeats.set(persona.id, { model, captures, review });
+          await checkpoint();
+        }
         return { persona, model, outcome };
       }),
       // Seats would reset the same server under each other.

@@ -61,7 +61,7 @@ A fresh start clears the app, but not its server. `--reset-command` names a prog
 
 ## Interrupted runs
 
-If the target does not start, Pioneer tries once more. `--continue DIR` takes the finished reviews and pictures of an earlier run into a new output directory and runs only the missing seats and the director. The panel, target and situations must be the same.
+If the target does not start, Pioneer tries once more. Pioneer saves each finished review in `progress.json`, so they survive when the run is stopped. `--continue DIR` takes the finished reviews and pictures of an earlier run into a new output directory and runs only the missing seats and the director. The targets, launch arguments, panel and situations must be the same. `progress.json` holds only a hash of them, because URLs and arguments can contain secrets.
 
 ## Reading the decision
 

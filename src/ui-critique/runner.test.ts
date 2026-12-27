@@ -396,4 +396,57 @@ describe("runUiCritique", () => {
     });
     expect(result.warnings.join(" ")).toMatch(/Private names: visual-01/);
   });
+
+  it("keeps finished reviews when the operator stops the run", async () => {
+    const stop = new AbortController();
+    const play = actor();
+    const options = await request();
+    const stopped = runUiCritique({
+      ...options,
+      source: source().value,
+      signal: stop.signal,
+      actor: async (call) => {
+        if (call.seat.id === "newcomer") {
+          stop.abort();
+          throw new Error("stopped");
+        }
+        await play(call);
+      },
+    });
+    await expect(stopped).rejects.toThrow(/UI_CRITIQUE_CANCELLED/);
+    const earlier = await loadEarlierRun(options.outputDir);
+    const seats: string[] = [];
+    const result = await runUiCritique({
+      ...(await request({ earlier })),
+      source: source().value,
+      actor: async (call) => {
+        seats.push(call.seat.id);
+        await play(call);
+      },
+    });
+    expect(seats).toEqual(["newcomer", "director"]);
+    expect(result.status).toBe("complete");
+  });
+
+  it("does not continue with another target or other launch arguments", async () => {
+    const situations = [{ text: "Offline", arguments: ["--offline"] }];
+    const first = await request({ situations });
+    const at = (identity: string) => ({ ...source().value, identity });
+    await runUiCritique({ ...first, source: at("https://app/?tenant=secret-a"), actor: actor() });
+    const progress = await readFile(path.join(first.outputDir, "progress.json"), "utf8");
+    expect(progress).not.toContain("secret-a");
+    const earlier = await loadEarlierRun(first.outputDir);
+    const resume = async (identity: string, extra: object = {}) =>
+      await runUiCritique({
+        ...(await request({ situations, earlier, ...extra })),
+        source: at(identity),
+        actor: actor(),
+      });
+    await expect(resume("https://app/?tenant=b")).rejects.toThrow(/CONTINUE_MISMATCH/);
+    const changed = { situations: [{ text: "Offline", arguments: ["--slow"] }] };
+    await expect(resume("https://app/?tenant=secret-a", changed)).rejects.toThrow(
+      /CONTINUE_MISMATCH/,
+    );
+    expect((await resume("https://app/?tenant=secret-a")).status).toBe("complete");
+  });
 });

@@ -169,10 +169,16 @@ export async function driverSource(
   options: DriverSourceOptions = {},
 ): Promise<UiDriverSource & { readonly platform: UiPlatform }> {
   const target = await resolveTarget(spec);
+  const identity = JSON.stringify([
+    target,
+    target.kind === "macos" ? [options.appArguments ?? [], options.darkArguments ?? []] : [],
+    target.kind === "desktop" ? options.platform : "",
+  ]);
   switch (target.kind) {
     case "web":
       return {
         platform: "web",
+        identity,
         concurrent: true,
         open: async () => await createWebDriver({ url: target.url }),
       };
@@ -182,6 +188,7 @@ export async function driverSource(
       }
       return {
         platform: "android",
+        identity,
         concurrent: false,
         open: async () =>
           await createAndroidDriver({
@@ -193,6 +200,7 @@ export async function driverSource(
     case "ios":
       return {
         platform: "ios",
+        identity,
         concurrent: false,
         open: async () =>
           await createIosDriver({
@@ -205,6 +213,7 @@ export async function driverSource(
       if (process.platform !== "darwin") throw invalid("a macos target needs a Mac");
       return {
         platform: "macos",
+        identity,
         concurrent: false,
         open: async () =>
           await createMacosDriver({
@@ -218,6 +227,7 @@ export async function driverSource(
       const platform = desktopPlatform(options.platform);
       return {
         platform,
+        identity,
         concurrent: false,
         open: async () =>
           await createSpectreDriver({
