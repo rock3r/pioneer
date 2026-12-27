@@ -4,7 +4,7 @@
 
 - Node.js 22.19.0 or newer (the 22, 24, and 26 release lines are tested, and Homebrew's Node on macOS);
 - npm;
-- Pi `0.80.6` or newer (versions through `1.11.0` are tested);
+- Pi `0.80.6` or newer (versions through `1.12.0` are tested);
 - Git 2.45 or newer for Git-backed reviews and comment checks;
 - at least one provider configured in Pi;
 - macOS or Linux for enforced review and eval isolation.

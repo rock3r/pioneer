@@ -1346,6 +1346,37 @@ process.stdin.once("data", () => {
     await expect(review(1024 * 1024)).rejects.toThrow("[REVIEW_RPC_OUTPUT_LIMIT]");
   });
 
+  it.each([
+    ["right after a line break", [8]],
+    ["into tiny chunks", [8, 10, 12, 14]],
+  ])("recognizes an image whose marker is split %s", async (_name, cuts) => {
+    const pi = [
+      process.execPath,
+      "-e",
+      `process.stdin.once("data", async () => {
+        const image = { type: "image", mimeType: "image/png", data: "A".repeat(3 * 1024 * 1024) };
+        const line = JSON.stringify({ type: "message_end", message: { role: "toolResult", content: [image] } });
+        const mark = line.indexOf('"type":"image"');
+        const write = (text) => new Promise((resolve) => process.stdout.write(text, () => setTimeout(resolve, 60)));
+        let from = 0;
+        let before = JSON.stringify({ type: "agent_start" }) + "\\n";
+        for (const cut of ${JSON.stringify(cuts)}) {
+          await write(before + line.slice(from, mark + cut));
+          before = "";
+          from = mark + cut;
+        }
+        await write(line.slice(from) + "\\n");
+        await write(JSON.stringify({ type: "message_end", message: { role: "assistant", content: "No findings." } }) + "\\n");
+        await write(JSON.stringify({ type: "agent_settled" }) + "\\n");
+      });`,
+    ] as const;
+    await expect(
+      runReviewRpc(pi, process.cwd(), process.env, "Review the source", 10_000, {
+        maxRpcOutputBytes: 1024 * 1024,
+      }),
+    ).resolves.toBe("No findings.");
+  });
+
   it("preserves UTF-8 split across RPC stdout chunks", async () => {
     await expect(
       runReviewRpc(splitUtf8Pi(), process.cwd(), process.env, "Review the source", 5_000),

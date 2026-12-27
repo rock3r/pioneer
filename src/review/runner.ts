@@ -1438,13 +1438,13 @@ export async function runReviewRpc(
         consume();
         if (terminalFailure !== undefined) return;
         partialLength = stdout.length;
-        partialTail = "";
+        partialTail = stdout.slice(-32);
         partialHasImage = IMAGE_MARK.test(stdout);
       } else {
         partialLength += text.length;
         // The mark can be split between two chunks.
         partialHasImage ||= IMAGE_MARK.test(partialTail + text);
-        partialTail = text.slice(-32);
+        partialTail = (partialTail + text).slice(-32);
       }
       const counted = countedBytes();
       // Until a line is complete, its images are not known. Wait for it if it has any.
