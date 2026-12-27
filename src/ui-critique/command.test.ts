@@ -109,3 +109,12 @@ it("reads two targets, and ties launch arguments to the situation before them", 
   ]);
   expect(() => parseCritiqueArgs([...base, "--situation-arg", "--x"])).toThrow(/must follow/);
 });
+
+it("reads a log, a reset command and an earlier run", () => {
+  const base = ["--target", "macos:app.test", "--model", "a/b"];
+  const parsed = parseCritiqueArgs([
+    ...[...base, "--log", "hub.log", "--reset-command", "/tmp/reset", "--continue", "old"],
+  ]);
+  expect(parsed).toMatchObject({ logs: ["hub.log"], resetCommand: "/tmp/reset", continue: "old" });
+  expect(() => parseCritiqueArgs([...base, "--reset-command", "reset"])).toThrow(/absolute/);
+});

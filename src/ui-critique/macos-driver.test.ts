@@ -297,4 +297,12 @@ describe("macOS driver", () => {
     expect(calls.at(-1)).toBe("launch --app app.test -- --demo");
     await driver.close();
   }, 10_000);
+
+  it("shows the value of text that has a separate label", () => {
+    const [element] = parseMacosNodes(
+      [node({ role: "AXStaticText", label: "Address", value: "192.168.1.20:8750" })],
+      frame,
+    );
+    expect(element).toMatchObject({ name: "Address", value: "192.168.1.20:8750" });
+  });
 });

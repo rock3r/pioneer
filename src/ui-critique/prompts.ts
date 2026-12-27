@@ -17,6 +17,8 @@ export interface PromptContext {
   readonly tasks: readonly string[];
   readonly avoid: readonly string[];
   readonly materials: readonly string[];
+  /** Materials that change while the app runs. */
+  readonly logs?: readonly string[];
   /** Faults of the build under test, not of the product. */
   readonly knownFaults?: readonly string[];
   readonly situations?: readonly Situation[];
@@ -93,9 +95,20 @@ function shared(context: PromptContext): string[] {
       : [
           `read_material can open: ${context.materials.join(", ")}. Documented design decisions are intent: judge how well the app delivers them, and challenge one only when it hurts people. Reference products are examples to learn from, not to copy.`,
         ]),
+    ...((context.logs ?? []).length === 0
+      ? []
+      : [
+          `These are live logs, and people who use this product can see them: ${context.logs?.join(", ")}. Read one again with read_material when the product sends you there.`,
+        ]),
+    ...(platforms.has("macos")
+      ? [
+          "The Mac app runs in the background, so its windows look inactive: the default button has no color and focus rings may be missing. Do not judge either. Controls in the accent color follow the choice of this Mac's owner, so neither praise nor blame the app for that color.",
+        ]
+      : []),
     renderGuidelines([...platforms]),
     `Areas: ${AREAS.join(", ")}. Scores: 1 blocks release, 2 is weak, 3 is competent, 4 is strong, 5 leads its category. Use null for an area you did not examine. Most shipped products earn 2 or 3. Under screens, score every screen, window and sheet you saw by itself with the same scale. A strong main screen must not hide a weak one: say so when a screen got less care than the rest.`,
-    "Under unreached, list each part of the app that you know exists but could not open, and what stopped you. Do not hide it in untested.",
+    "Under unreached, list each part of the app that you know exists but could not open, and what stopped you. Under untested, list conditions and behavior that you did not check, such as dark appearance.",
+    "Coverage: covered means that you did every step the situation names and tried the controls it offers. If you only looked, or left something out, it is partly, and missed says what. blocked means that something stopped you, and skipped that you did not try.",
     "Severity: blocker stops people or loses their work, major hurts a main task or the whole impression, minor is a local problem, polish is refinement.",
   ];
 }
@@ -149,13 +162,16 @@ export function buildDirectorPrompt(
     untrusted("Candidate findings", JSON.stringify(candidates)),
     "Look at the app yourself before you settle on anything. Reproduce each candidate you might make a must-fix, or open its capture with view_evidence, and mark it confirmed only then. Reviewers are models: they misread test data, clipped scroll areas and reported bounds. Agreement between them is not proof, and silence is not approval.",
     "Put every candidate ID in exactly one place: merged into an issue, or rejected with a reason. Merge symptoms that share a cause, and fix the shared component or rule instead of each screen. You may add an issue the panel missed.",
+    "One issue is one decision. If the owner could accept one part of a change and refuse another, make two issues. Keep each field to a few plain sentences.",
+    "Mark an issue as a choice when it rests on taste, such as another typeface or a stronger brand, and as a defect when something fails, misleads or breaks a rule. Within a priority, put defects first.",
+    "You see screens, not code or design documents. When a change touches security, privacy, stored data or a protocol, do not present it as settled: say under verifyFirst which assumption someone must check first.",
     `At most ${maximumMustFix} issues can be must-fix. A must-fix blocks the main task, loses work, excludes people, or makes the product look unfinished. Everything else is should-fix or polish.`,
     ...(uncovered.length === 0
       ? ["Every listed situation was covered, so coverage is empty."]
       : [
-          `No reviewer fully covered these situations. Open each with open_situation, judge it, and account for each ID under coverage:\n${situationList(uncovered)}`,
+          `No reviewer fully covered these situations. The panel's coverage says what was missed. Finish the ones that matter most first, blocked and skipped before partly, and account for each ID under coverage. An honest partly is better than a wrong covered:\n${situationList(uncovered)}`,
         ]),
-    "Reviewers list under unreached what they could not open. Try each of those yourself. Under your own unreached, name only what still nobody has seen, because it stands at the top of the report.",
+    "Reviewers list under unreached what they could not open. Try each of those yourself. Your own unreached stands at the top of the report. Name there every screen that still nobody has seen, and every condition or behavior from the untested lists that nobody on the panel checked, such as dark appearance on one of the devices.",
     "Do not write a plan that only removes. Removing clutter makes a product tidy, not good. Under missing, name what this product lacks and should gain: the capability, moment, detail or point of view that would make people recognize it and choose it, most important first. The thesis must say what the product should become, including what must be added, not only what must go. If the app is competent and forgettable, say so.",
     "Under screens, score each main screen, window and sheet, using the panel's scores and your own look. If a screen earns 2 or less, at least one issue must address it.",
     "The changes must work together as one design. Remove, merge, default and automate what gets in people's way. Never answer confusion with more explanatory text. Keep the platform's conventions and the product's own character. Do not tune the design to this device, this data or one reviewer. If two seats want opposite things, choose and say why in the root cause.",

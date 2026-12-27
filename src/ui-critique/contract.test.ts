@@ -45,6 +45,7 @@ const issue = {
   severity: "major",
   priority: "must-fix",
   confidence: "confirmed",
+  kind: "defect",
   candidates: ["visual-f1"],
   evidence: ["director-01"],
   rootCause: "Actions live in content.",
@@ -164,6 +165,11 @@ describe("coverage", () => {
     expect(() => parse([covered])).toThrow(/s2/);
     expect(() => parse([covered, { ...skipped, id: "s9" }])).toThrow(/s9/);
     expect(() => parse([{ ...covered, evidence: [] }, skipped])).toThrow(/evidence/);
+    const missed = "Did not press Try Again.";
+    expect(() => parse([{ ...covered, missed }, skipped])).toThrow(/must be partly/);
+    expect(parse([{ ...covered, status: "partly", missed }, skipped]).coverage[0]).toMatchObject({
+      missed,
+    });
   });
 
   it("requires a score per screen and something to add", () => {

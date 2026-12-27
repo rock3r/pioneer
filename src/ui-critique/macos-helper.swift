@@ -65,6 +65,12 @@ func perform(_ element: AXUIElement, _ action: String) throws {
   AXUIElementSetMessagingTimeout(element, 1.5)
   let result = AXUIElementPerformAction(element, action as CFString)
   guard result == .success || result == .cannotComplete else {
+    // A button that closes its own alert is gone before the call returns, and macOS calls that an error.
+    for _ in 0..<4 {
+      var kind: CFTypeRef?
+      if AXUIElementCopyAttributeValue(element, "AXRole" as CFString, &kind) != .success { return }
+      usleep(150_000)
+    }
     throw Failure(message: "The app refused \(action) (\(result.rawValue))")
   }
 }

@@ -14,6 +14,7 @@ import {
   type Scores,
 } from "./contract.js";
 import { pause, type UiDriver, type UiDriverSource } from "./driver.js";
+import { adoptEvidence, type EarlierRun } from "./earlier-run.js";
 import { guidelineIds, platformGuide } from "./guidelines.js";
 import { PERSONAS, type Persona } from "./personas.js";
 import {
@@ -22,7 +23,7 @@ import {
   type Candidate,
   type PromptContext,
 } from "./prompts.js";
-import { renderReport, type SeatOutcome, type UiCritiqueResult } from "./report.js";
+import { renderReport, type SeatOutcome, type SeatUsage, type UiCritiqueResult } from "./report.js";
 import {
   CritiqueSession,
   type Evidence,
@@ -66,6 +67,12 @@ export interface UiCritiqueRequest {
   readonly situations?: readonly Omit<Situation, "id">[];
   readonly materials: ReadonlyMap<string, Material>;
   readonly previous?: readonly PreviousIssue[];
+  /** Finished reviews of an interrupted run with the same panel, target and situations. */
+  readonly earlier?: EarlierRun;
+  /** Resets what lies behind the app before each fresh start, such as a server. */
+  readonly reset?: (situation?: string) => Promise<void>;
+  /** Names of this computer and its user. A capture that shows one causes a warning. */
+  readonly privateNames?: readonly string[];
   readonly maximumMustFix?: number;
   readonly timeoutMs?: number;
   readonly settleMs?: number;
@@ -76,6 +83,31 @@ export interface UiCritiqueRequest {
 const DEFAULT_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_MUST_FIX = 7;
 const PARALLEL_SEATS = 3;
+const PROGRESS_MS = 60_000;
+
+interface SeatResult {
+  readonly value?: PersonaReview;
+  readonly captures: number;
+  readonly elapsedMs?: number;
+  readonly usage?: SeatUsage;
+  readonly error?: string;
+}
+
+function spending({
+  captures,
+  elapsedMs,
+  usage,
+}: Pick<SeatResult, "captures" | "elapsedMs" | "usage">): Pick<
+  SeatOutcome,
+  "captures" | "elapsedMs" | "usage"
+> {
+  return {
+    captures,
+    ...(elapsedMs === undefined ? {} : { elapsedMs }),
+    ...(usage === undefined ? {} : { usage }),
+  };
+}
+
 const NO_SCORES = Object.fromEntries(AREAS.map((area) => [area, null])) as unknown as Scores;
 
 function cancelled(): Error {
@@ -98,6 +130,35 @@ async function closeDriver(driver: UiDriver): Promise<string | undefined> {
       await pause(2000);
     }
   }
+}
+
+/** One slow start on a busy computer must not cost a whole seat. */
+async function openTarget(
+  source: UiDriverSource,
+  reset: (() => Promise<void>) | undefined,
+  retried: (error: string) => void,
+): Promise<UiDriver> {
+  for (let attempt = 1; ; attempt += 1) {
+    let driver: UiDriver | undefined;
+    try {
+      driver = await source.open();
+      await reset?.();
+      await driver.launch({ fresh: true });
+      return driver;
+    } catch (failure) {
+      const text = errorText(failure);
+      const unrestored = driver === undefined ? undefined : await closeDriver(driver);
+      if (unrestored?.includes("UI_CRITIQUE_RESTORE_FAILED")) throw new Error(unrestored);
+      if (attempt === 2) throw failure;
+      retried(text);
+      await pause(2000);
+    }
+  }
+}
+
+function readUsage(details: Readonly<Record<string, unknown>>): SeatUsage | undefined {
+  const usage = details.usage;
+  return typeof usage === "object" && usage !== null ? (usage as SeatUsage) : undefined;
 }
 
 /** Gives each situation to one seat. A first-time user would not go looking for failures. */
@@ -132,6 +193,7 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
   await mkdir(evidenceDir, { mode: 0o700 });
   const workLog = await openDeepReviewWorkLog(path.join(request.outputDir, "work-log.jsonl"));
   const evidence = new Map<string, Evidence>();
+  const revealing: string[] = [];
   const warnings: string[] = [];
   const previous = request.previous ?? [];
   const situations: readonly Situation[] = (request.situations ?? []).map((situation, index) => ({
@@ -139,9 +201,26 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
     id: `s${index + 1}`,
   }));
   const assignments = divideSituations(personas, situations);
+  const { earlier } = request;
+  if (earlier !== undefined) {
+    const same = (one: readonly string[], other: readonly string[]): boolean =>
+      JSON.stringify(one) === JSON.stringify(other);
+    if (
+      !same(earlier.panel, request.panel) ||
+      !same(
+        earlier.situations,
+        situations.map(({ text }) => text),
+      )
+    ) {
+      throw new Error(
+        "[UI_CRITIQUE_CONTINUE_MISMATCH] Use the same panel and situations as the earlier run",
+      );
+    }
+  }
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   /** Set once a device keeps settings that would distort every later seat. */
   let unrestored: string | undefined;
+  let warnedPrivate = false;
   let description = "";
   let platforms: readonly UiDriver["platform"][] = ["web"];
 
@@ -153,7 +232,17 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
       known: ReadonlySet<string>,
       guidelines: ReadonlySet<string>,
     ) => T,
-  ): Promise<{ readonly value?: T; readonly captures: number; readonly error?: string }> => {
+  ): Promise<{
+    readonly value?: T;
+    readonly captures: number;
+    readonly elapsedMs: number;
+    readonly usage?: SeatUsage;
+    readonly error?: string;
+  }> => {
+    const started = Date.now();
+    let reported = started;
+    let calls = 0;
+    let usage: SeatUsage | undefined;
     if (request.signal?.aborted) throw cancelled();
     request.onProgress?.(`${seat.id} started with ${seat.model}`);
     workLog.record("seat_started", { seat: seat.id, model: seat.model });
@@ -165,12 +254,17 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
       if (unrestored !== undefined) {
         throw new Error(`The device could not be restored after an earlier seat: ${unrestored}`);
       }
-      driver = await request.source.open();
+      driver = await openTarget(request.source, request.reset, (failure) => {
+        workLog.record("target_retried", { seat: seat.id, error: failure });
+        request.onProgress?.(`${seat.id}: the target did not start, trying again`);
+      });
       platforms = [
         ...new Set(driver.devices?.map(({ platform }) => platform) ?? [driver.platform]),
       ];
       description = driver.description;
-      await driver.launch({ fresh: true });
+      if (earlier !== undefined && earlier.target !== description) {
+        throw new Error("[UI_CRITIQUE_CONTINUE_MISMATCH] The earlier run had another target");
+      }
       const guidelines = guidelineIds(platforms);
       const current = new CritiqueSession({
         driver,
@@ -179,6 +273,8 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
         materials: request.materials,
         targetSize: (platform) => platformGuide(platform).targetSize,
         situations,
+        ...(request.reset === undefined ? {} : { reset: request.reset }),
+        privateNames: request.privateNames ?? [],
         minimumCaptures: 3,
         exploreMs: timeoutMs * 0.7,
         ...(request.settleMs === undefined ? {} : { settleMs: request.settleMs }),
@@ -186,7 +282,14 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
         submit: (value, known) => {
           accepted = { value: parse(value, known, guidelines) };
         },
-        onStep: (step) => workLog.record("tool_call", { seat: seat.id, ...step }),
+        onStep: (step) => {
+          workLog.record("tool_call", { seat: seat.id, ...step });
+          calls += 1;
+          if (Date.now() - reported < PROGRESS_MS) return;
+          reported = Date.now();
+          const minutes = Math.round((reported - started) / 60_000);
+          request.onProgress?.(`${seat.id}: ${calls} calls in ${minutes} min`);
+        },
       });
       session = current;
       await request.actor({
@@ -198,11 +301,19 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
           avoid: request.avoid,
           knownFaults: request.knownFaults ?? [],
           situations,
-          materials: [...request.materials.keys()],
+          materials: [...request.materials].flatMap(([name, { kind }]) =>
+            kind === "log" ? [] : [name],
+          ),
+          logs: [...request.materials].flatMap(([name, { kind }]) =>
+            kind === "log" ? [name] : [],
+          ),
         }),
         timeoutMs,
         call: async (tool, args) => await current.call(tool, args),
-        record: (type, details) => workLog.record(type, { seat: seat.id, ...details }),
+        record: (type, details) => {
+          usage = readUsage(details) ?? usage;
+          workLog.record(type, { seat: seat.id, ...details });
+        },
         ...(request.signal === undefined ? {} : { signal: request.signal }),
       });
       if (accepted === undefined) error = "The model ended its turn without submitting";
@@ -220,6 +331,11 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
       if (failure?.includes("UI_CRITIQUE_RESTORE_FAILED")) unrestored = failure;
     }
     for (const [id, entry] of session?.evidence ?? []) evidence.set(id, entry);
+    revealing.push(...(session?.revealing ?? []));
+    if (revealing.length > 0 && !warnedPrivate) {
+      warnedPrivate = true;
+      request.onProgress?.("A capture shows the name of this computer or its user");
+    }
     if (request.signal?.aborted) throw cancelled();
     workLog.record("seat_finished", {
       seat: seat.id,
@@ -232,14 +348,33 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
     );
     return {
       captures: session?.evidence.size ?? 0,
+      elapsedMs: Date.now() - started,
+      ...(usage === undefined ? {} : { usage }),
       ...(error === undefined && accepted !== undefined ? { value: accepted.value } : {}),
       ...(error === undefined ? {} : { error }),
     };
   };
 
   try {
-    const settled = await runWithBoundedConcurrency(
+    if (earlier !== undefined) {
+      description = earlier.target;
+      for (const entry of await adoptEvidence(earlier, evidenceDir)) evidence.set(entry.id, entry);
+    }
+    const settled = await runWithBoundedConcurrency<{
+      persona: Persona;
+      model: string;
+      outcome: SeatResult;
+    }>(
       personas.map((persona, index) => async () => {
+        const finished = earlier?.reviews.get(persona.id);
+        if (finished !== undefined) {
+          request.onProgress?.(`${persona.id} was finished in the earlier run`);
+          return {
+            persona,
+            model: finished.model,
+            outcome: { value: finished.review, captures: finished.captures },
+          };
+        }
         const model = request.models[index % request.models.length] ?? "";
         const assigned = assignments.get(persona.id) ?? [];
         const outcome = await runSeat(
@@ -250,13 +385,17 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
         );
         return { persona, model, outcome };
       }),
-      { maximumParallel: request.source.concurrent ? PARALLEL_SEATS : 1 },
+      // Seats would reset the same server under each other.
+      {
+        maximumParallel:
+          request.source.concurrent && request.reset === undefined ? PARALLEL_SEATS : 1,
+      },
     );
     const reviews: { persona: Persona; review: PersonaReview }[] = [];
     const seats: SeatOutcome[] = settled.map((result) => {
       if (result.status === "rejected") throw result.reason;
       const { persona, model, outcome } = result.value;
-      const base = { id: persona.id, name: persona.name, model, captures: outcome.captures };
+      const base = { id: persona.id, name: persona.name, model, ...spending(outcome) };
       if (outcome.value === undefined) {
         return { ...base, status: "failed", error: outcome.error ?? "failed" };
       }
@@ -297,7 +436,7 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
       direction = outcome.value;
       seats.push({
         ...director,
-        captures: outcome.captures,
+        ...spending(outcome),
         ...(outcome.error === undefined
           ? { status: "complete" }
           : { status: "failed", error: outcome.error }),
@@ -311,6 +450,13 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
       });
     }
 
+    if (revealing.length > 0) {
+      const shown = revealing.slice(0, 5).join(", ");
+      const more = revealing.length > 5 ? ` and ${revealing.length - 5} more` : "";
+      warnings.push(
+        `Private names: ${shown}${more} show the name of this computer or its user. Model providers received these pictures. Check them before you share the report.`,
+      );
+    }
     const result: UiCritiqueResult = {
       schemaVersion: RESULT_SCHEMA_VERSION,
       runId,
@@ -342,6 +488,7 @@ export async function runUiCritique(request: UiCritiqueRequest): Promise<UiCriti
           seat: found?.seat ?? assigned?.[0] ?? "",
           note: found?.note ?? "The assigned seat did not finish",
           evidence: found?.evidence ?? [],
+          ...(found?.missed === undefined ? {} : { missed: found.missed }),
         };
       }),
       // The director tried what the seats could not open, so its list is what nobody has seen.

@@ -19,6 +19,7 @@ export type Verdict = (typeof VERDICTS)[number];
 export const RECHECK_STATUSES = ["fixed", "partly-fixed", "remaining", "untested"] as const;
 export type RecheckStatus = (typeof RECHECK_STATUSES)[number];
 const CONFIDENCES = ["confirmed", "plausible"] as const;
+export const KINDS = ["defect", "choice"] as const;
 export const COVERAGE_STATUSES = ["covered", "partly", "blocked", "skipped"] as const;
 export type CoverageStatus = (typeof COVERAGE_STATUSES)[number];
 
@@ -39,9 +40,11 @@ export interface SituationCoverage {
   readonly status: CoverageStatus;
   readonly evidence: readonly string[];
   readonly note: string;
+  /** Steps or controls of the situation that nobody tried. */
+  readonly missed?: string;
 }
 
-/** A screen, window or menu that exists but could not be opened. */
+/** A screen, step or condition that nobody could review. */
 export interface UnreachedScreen {
   readonly name: string;
   readonly reason: string;
@@ -75,6 +78,9 @@ export interface DirectedIssue {
   readonly severity: Severity;
   readonly priority: Priority;
   readonly confidence: (typeof CONFIDENCES)[number];
+  readonly kind: (typeof KINDS)[number];
+  /** Reviewers see screens only, so some changes need a check against the design first. */
+  readonly verifyFirst?: string;
   readonly candidates: readonly string[];
   readonly evidence: readonly string[];
   readonly rootCause: string;
@@ -322,15 +328,25 @@ class Reader {
     const coverage = this.objects(
       value,
       `${context}.coverage`,
-      ["id", "status", "evidence", "note"],
+      ["id", "status", "evidence", "note", "missed"],
       (entry, item) => {
         const status = this.oneOf(entry, "status", item, COVERAGE_STATUSES, "skipped");
         const seen = status === "covered" || status === "partly";
+        const missed =
+          entry.missed === undefined || entry.missed === ""
+            ? ""
+            : this.text(entry, "missed", item, ENTRY);
+        if (status === "covered" && missed) {
+          this.report(
+            `${item}.status must be partly, because missed names something you did not try`,
+          );
+        }
         return {
           id: this.text(entry, "id", item, 64),
           status,
           evidence: this.evidence(entry.evidence, item, known, seen),
           note: this.text(entry, "note", item, NOTE),
+          ...(missed ? { missed } : {}),
         };
       },
     );
@@ -481,6 +497,8 @@ export function parseDirection(value: unknown, rules: DirectionRules): Direction
       "severity",
       "priority",
       "confidence",
+      "kind",
+      "verifyFirst",
       "candidates",
       "evidence",
       "rootCause",
@@ -500,6 +518,10 @@ export function parseDirection(value: unknown, rules: DirectionRules): Direction
         severity: read.oneOf(entry, "severity", context, SEVERITIES, "minor"),
         priority,
         confidence,
+        kind: read.oneOf(entry, "kind", context, KINDS, "defect"),
+        ...(entry.verifyFirst === undefined || entry.verifyFirst === ""
+          ? {}
+          : { verifyFirst: read.text(entry, "verifyFirst", context, ENTRY) }),
         candidates: read.texts(entry.candidates, `${context}.candidates`, MAXIMUM_CANDIDATES),
         evidence: read.evidence(entry.evidence, context, rules.evidenceIds),
         rootCause: read.text(entry, "rootCause", context),
@@ -680,15 +702,19 @@ const COVERAGE_SCHEMA = list(
     status: choice(COVERAGE_STATUSES),
     evidence: EVIDENCE_SCHEMA,
     note: string("What you saw, or what stopped you", NOTE),
+    missed: string(
+      "Named steps, or controls on this screen, that you did not try. Empty if none",
+      ENTRY,
+    ),
   }),
   "One entry for each situation assigned to you; empty if there are none",
 );
 const UNREACHED_SCHEMA = list(
   shape({
-    name: string("Screen, window or menu", TITLE),
+    name: string("Screen, step or condition", TITLE),
     reason: string("What stopped you", ENTRY),
   }),
-  "Parts of the app that exist but that you could not open",
+  "What exists or matters but was not reviewed",
   MAXIMUM_UNREACHED,
 );
 
@@ -747,6 +773,15 @@ export const DIRECTION_SCHEMA = shape({
         severity: choice(SEVERITIES),
         priority: choice(PRIORITIES),
         confidence: choice(CONFIDENCES),
+        kind: {
+          ...choice(KINDS),
+          description:
+            "defect if something fails, misleads or breaks a rule; choice if a reasonable owner could prefer it as it is",
+        },
+        verifyFirst: string(
+          "What to check in the design or code before building this, if the change touches security, privacy, data or a protocol",
+          ENTRY,
+        ),
         candidates: list(string("Candidate ID"), "Candidates merged here; may be empty"),
         evidence: EVIDENCE_SCHEMA,
         rootCause: string("The shared cause behind the symptoms", TEXT),
@@ -754,7 +789,7 @@ export const DIRECTION_SCHEMA = shape({
         acceptance: string("An observable check that proves it is fixed", TEXT),
         guideline: GUIDELINE_SCHEMA,
       },
-      ["guideline"],
+      ["guideline", "verifyFirst"],
     ),
     "",
     MAXIMUM_ISSUES,

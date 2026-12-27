@@ -540,7 +540,8 @@ async function connect(
   const page = async (
     method: string,
     params: Readonly<Record<string, unknown>> = {},
-  ): Promise<Record<string, unknown>> => await tools.send(method, params, session);
+    timeoutMs?: number,
+  ): Promise<Record<string, unknown>> => await tools.send(method, params, session, timeoutMs);
 
   const notes: string[] = [];
   let viewport: Viewport = "expanded";
@@ -609,6 +610,8 @@ async function connect(
   await page("Page.enable");
   await page("DOM.enable");
   await page("Accessibility.enable");
+  // A headless page never has the focus by itself, and would hide focus rings.
+  await page("Emulation.setFocusEmulationEnabled", { enabled: true });
   await page("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] });
   await tools.send("Target.setDiscoverTargets", { discover: true });
   await tools.send("Browser.setDownloadBehavior", { behavior: "deny" });
@@ -664,7 +667,7 @@ async function connect(
         });
       });
       try {
-        const result = await page("Page.navigate", { url: target.href });
+        const result = await page("Page.navigate", { url: target.href }, 60_000);
         if (typeof result.errorText === "string" && result.errorText) {
           throw new UiDriverError(
             "UI_CRITIQUE_TARGET_UNAVAILABLE",

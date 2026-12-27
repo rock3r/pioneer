@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { registerManagedTempPaths } from "../../test/support/temp-dir.js";
 import type { UiDriver, UiDriverSource } from "./driver.js";
+import { loadEarlierRun } from "./earlier-run.js";
 import { encodePng } from "./png.js";
 import { type CritiqueActor, runUiCritique } from "./runner.js";
 
@@ -127,6 +128,8 @@ const actor =
           severity: "major",
           priority: "must-fix",
           confidence: "confirmed",
+          kind: "choice",
+          verifyFirst: "Changes who may approve.",
           candidates,
           evidence: ["director-01", "visual-01"],
           rootCause: "No scale.",
@@ -180,6 +183,8 @@ describe("runUiCritique", () => {
     expect(stored.schemaVersion).toBe("pioneer-ui-critique-result/v1");
     const report = await readFile(path.join(options.outputDir, "report.md"), "utf8");
     expect(report).toContain("Add a scale.");
+    expect(report).toMatch(/Check first.*who may approve/);
+    expect(report).toContain("design choice");
     expect(report).toContain("](evidence/visual-01.png)");
     expect(report).not.toContain("<b>");
   });
@@ -307,5 +312,88 @@ describe("runUiCritique", () => {
       }),
     ).rejects.toThrow(/UI_CRITIQUE_CANCELLED/);
     expect(state.open).toBe(0);
+  });
+
+  it("continues an earlier run without repeating finished seats", async () => {
+    const situations = [{ text: "Offline", arguments: [] }];
+    const first = await request({ situations });
+    const broken = await runUiCritique({
+      ...first,
+      source: source().value,
+      actor: actor({ directorFails: true }),
+    });
+    expect(broken.verdict).toBeNull();
+    const seats: string[] = [];
+    const play = actor();
+    const earlier = await loadEarlierRun(first.outputDir);
+    const next = await request({ situations, earlier });
+    const result = await runUiCritique({
+      ...next,
+      source: source().value,
+      actor: async (call) => {
+        seats.push(call.seat.id);
+        await play(call);
+      },
+    });
+    expect(seats).toEqual(["director"]);
+    expect(result.status).toBe("complete");
+    expect(result.issues[0]?.raisedBy).toEqual(["visual", "newcomer"]);
+    await readFile(path.join(next.outputDir, "evidence", "visual-01.png"));
+    const other = await request({ situations: [{ text: "Other", arguments: [] }], earlier });
+    await expect(runUiCritique({ ...other, source: source().value, actor: play })).rejects.toThrow(
+      /UI_CRITIQUE_CONTINUE_MISMATCH/,
+    );
+  });
+
+  it("tries again when the target does not start, and resets the server before each start", async () => {
+    const { value } = source();
+    let failures = 1;
+    const resets: (string | undefined)[] = [];
+    const result = await runUiCritique({
+      ...(await request({ panel: ["visual"] })),
+      source: {
+        ...value,
+        open: async () => {
+          if (failures-- > 0) throw new Error("Chrome did not answer Page.navigate");
+          return await value.open();
+        },
+      },
+      reset: async (situation) => {
+        resets.push(situation);
+      },
+      actor: actor(),
+    });
+    expect(result.status).toBe("complete");
+    expect(resets).toEqual([undefined, undefined]);
+  });
+
+  it("warns when a capture names this computer or its user", async () => {
+    const { value } = source();
+    const result = await runUiCritique({
+      ...(await request({ panel: ["visual"], privateNames: ["Ada's Mac"] })),
+      source: {
+        ...value,
+        open: async () => {
+          const driver = await value.open();
+          return {
+            ...driver,
+            capture: async () => ({
+              ...(await driver.capture()),
+              elements: [
+                {
+                  role: "text",
+                  name: "Connected to Ada's Mac",
+                  bounds: { x: 0, y: 0, width: 5, height: 5 },
+                  interactive: false,
+                  states: [],
+                },
+              ],
+            }),
+          };
+        },
+      },
+      actor: actor(),
+    });
+    expect(result.warnings.join(" ")).toMatch(/Private names: visual-01/);
   });
 });

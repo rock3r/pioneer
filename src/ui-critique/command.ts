@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { CliUsageError } from "../diagnostics.js";
 import { reviewWorkLogDirectory } from "../review/work-log.js";
@@ -8,6 +10,8 @@ import { createStableDirectory } from "../stable-directory.js";
 import { isThinkingLevel, type ThinkingLevel } from "../thinking-level.js";
 import { createPiCritiqueActor } from "./actor.js";
 import { parsePreviousCritique } from "./contract.js";
+import { runCommand } from "./driver.js";
+import { loadEarlierRun } from "./earlier-run.js";
 import { PERSONAS, QUICK_PANEL } from "./personas.js";
 import type { UiCritiqueResult } from "./report.js";
 import { runUiCritique } from "./runner.js";
@@ -43,7 +47,11 @@ Options:
   --known-fault TEXT               A fault of this build that reviewers must not blame on the product. Repeatable.
   --project DIR                    Offer PRODUCT.md, DESIGN.md and MOTION.md from this directory.
   --reference FILE                 Offer a text file or image, such as a reference screen. Repeatable.
+  --log FILE                       A log that people of this product can see. Reviewers read its end
+                                   again when they need it. Repeatable.
   --previous FILE                  result.json of an earlier critique to check for fixes.
+  --continue DIR                   Output of an earlier run that did not finish. Its finished reviews
+                                   are used again. Give the other options again too.
   --output DIR                     New directory for the result. Defaults to a private one.
   --platform macos|windows|gnome|kde  Conventions for a desktop target.
   --allow-real-input               Let a macos or desktop target take over the pointer and keyboard.
@@ -51,11 +59,13 @@ Options:
   --dark-arg TEXT                  Launch argument that makes a macos app dark. Repeatable.
   --reset-data                     Clear an Android app's data and permissions before each seat and
                                    situation. Emulators only.
+  --reset-command FILE             Program that resets your server or test data. It runs before each seat
+                                   and situation, with PIONEER_SITUATION set to the situation's text.
   --max-must-fix N                 Limit on must-fix issues, 1 to 20. Defaults to 7.
   --timeout-minutes N              Limit for each seat, 1 to 60. Defaults to 15.
   --pi-home DIR                    Pi configuration to use.
 
-Exit codes: 0 ship, 1 changes recommended or usage error, 3 no complete decision.`;
+Exit codes: 0 ship, 1 changes recommended, 2 wrong command, 3 no complete decision.`;
 
 export interface CritiqueArguments {
   readonly targets: readonly string[];
@@ -68,6 +78,9 @@ export interface CritiqueArguments {
   readonly avoid: readonly string[];
   readonly project?: string;
   readonly references: readonly string[];
+  readonly logs: readonly string[];
+  readonly resetCommand?: string;
+  readonly continue?: string;
   readonly previous?: string;
   readonly output?: string;
   readonly platform?: string;
@@ -94,6 +107,9 @@ const VALUE_OPTIONS = new Set([
   "--project",
   "--reference",
   "--previous",
+  "--log",
+  "--reset-command",
+  "--continue",
   "--output",
   "--platform",
   "--app-arg",
@@ -111,6 +127,7 @@ const REPEATABLE = new Set([
   "--task",
   "--avoid",
   "--reference",
+  "--log",
   "--app-arg",
   "--dark-arg",
   "--situation",
@@ -195,7 +212,12 @@ export function parseCritiqueArgs(args: readonly string[]): CritiqueArguments {
     output: one("--output"),
     platform: one("--platform"),
     piHome: one("--pi-home"),
+    resetCommand: one("--reset-command"),
+    continue: one("--continue"),
   };
+  if (optional.resetCommand !== undefined && !path.isAbsolute(optional.resetCommand)) {
+    usage("--reset-command needs the absolute path of a program");
+  }
   return {
     targets,
     models,
@@ -204,6 +226,7 @@ export function parseCritiqueArgs(args: readonly string[]): CritiqueArguments {
     tasks: many("--task"),
     avoid: many("--avoid"),
     references: many("--reference"),
+    logs: many("--log"),
     allowRealInput,
     appArguments: many("--app-arg"),
     darkArguments: many("--dark-arg"),
@@ -249,6 +272,7 @@ async function readBounded(file: string, maximum: number): Promise<Buffer> {
 export async function loadMaterials(
   project: string | undefined,
   references: readonly string[],
+  logs: readonly string[] = [],
 ): Promise<ReadonlyMap<string, Material>> {
   const materials = new Map<string, Material>();
   if (project !== undefined) {
@@ -284,7 +308,51 @@ export async function loadMaterials(
         : { kind: "image", data, mimeType },
     );
   }
+  for (const log of logs) {
+    const file = await realpath(log).catch(() => log);
+    const name = path.basename(log);
+    if (materials.has(name) || !(await lstat(file).catch(() => undefined))?.isFile()) {
+      throw new Error(`[UI_CRITIQUE_MATERIAL_INVALID] ${name} is a duplicate or not a file`);
+    }
+    materials.set(name, { kind: "log", file });
+  }
   return materials;
+}
+
+/** Names that identify the operator, from the system. Short ones would match ordinary words. */
+async function privateNames(): Promise<readonly string[]> {
+  const read = async (file: string, ...args: string[]): Promise<string> =>
+    process.platform === "darwin"
+      ? (await runCommand(file, args).catch(() => Buffer.alloc(0))).toString("utf8").trim()
+      : "";
+  const host = os.hostname().replace(/\.(local|lan|home)$/, "");
+  const names = [
+    host,
+    os.userInfo().username,
+    await read("/usr/sbin/scutil", "--get", "ComputerName"),
+    await read("/usr/bin/id", "-F"),
+  ];
+  return [...new Set(names.filter((name) => name.length >= 5 && name !== "localhost"))];
+}
+
+function resetWith(program: string): (situation?: string) => Promise<void> {
+  return async (situation) =>
+    await new Promise((resolve, reject) => {
+      execFile(
+        program,
+        [],
+        {
+          env: { ...process.env, PIONEER_SITUATION: situation ?? "" },
+          shell: false,
+          timeout: 120_000,
+        },
+        // Its output can hold secrets, and this message reaches a model.
+        (error) =>
+          error === null
+            ? resolve()
+            : reject(new Error("[UI_CRITIQUE_RESET_FAILED] The reset command failed")),
+      );
+    });
 }
 
 export function critiqueExitCode(result: Pick<UiCritiqueResult, "status" | "verdict">): number {
@@ -330,7 +398,11 @@ export async function runUiCritiqueCli(args: readonly string[]): Promise<number>
       : parsePreviousCritique(
           JSON.parse((await readBounded(options.previous, 8 * 1024 * 1024)).toString("utf8")),
         );
-  const materials = await loadMaterials(options.project, options.references);
+  const materials = await loadMaterials(options.project, options.references, options.logs);
+  const earlier =
+    options.continue === undefined
+      ? undefined
+      : await loadEarlierRun(path.resolve(options.continue));
   await assertNativeSandboxReady();
   const source = await critiqueSource(
     targets,
@@ -371,6 +443,9 @@ export async function runUiCritiqueCli(args: readonly string[]): Promise<number>
       onProgress: (message) => process.stderr.write(`${message}\n`),
       ...(brief === undefined ? {} : { brief }),
       ...(previous === undefined ? {} : { previous }),
+      ...(earlier === undefined ? {} : { earlier }),
+      ...(options.resetCommand === undefined ? {} : { reset: resetWith(options.resetCommand) }),
+      privateNames: await privateNames(),
       ...(options.maximumMustFix === undefined ? {} : { maximumMustFix: options.maximumMustFix }),
       ...(options.timeoutMinutes === undefined
         ? {}

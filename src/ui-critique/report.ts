@@ -4,12 +4,22 @@ import type { UiPlatform } from "./driver.js";
 import { CRAFT_GUIDELINES, platformGuide } from "./guidelines.js";
 import type { Candidate } from "./prompts.js";
 
+/** What the provider reported. Cost is an estimate from list prices, in US dollars. */
+export interface SeatUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cachedTokens: number;
+  readonly cost: number;
+}
+
 export interface SeatOutcome {
   readonly id: string;
   readonly name: string;
   readonly model: string;
   readonly status: "complete" | "failed";
   readonly captures: number;
+  readonly elapsedMs?: number;
+  readonly usage?: SeatUsage;
   readonly error?: string;
   readonly review?: Omit<PersonaReview, "findings">;
 }
@@ -68,6 +78,15 @@ function plain(value: string): string {
     .replaceAll("\\>", "&gt;");
 }
 
+function spent({ elapsedMs, usage }: SeatOutcome): string {
+  const minutes =
+    elapsedMs === undefined ? "" : `, ${Math.max(1, Math.round(elapsedMs / 60_000))} min`;
+  if (usage === undefined) return minutes;
+  const tokens = usage.inputTokens + usage.cachedTokens + usage.outputTokens;
+  const cost = usage.cost > 0 ? `, about $${usage.cost.toFixed(2)} at list prices` : "";
+  return `${minutes}, ${Math.round(tokens / 1000)}k tokens${cost}`;
+}
+
 const PRIORITY_TITLES: Readonly<Record<DirectedIssue["priority"], string>> = {
   "must-fix": "Must fix",
   "should-fix": "Should fix",
@@ -100,25 +119,24 @@ export function renderReport(result: UiCritiqueResult): string {
   }
   const open = result.coverage.filter(({ status }) => status !== "covered");
   const unchecked = result.recheck.filter(({ status }) => status === "untested");
-  if (result.unreached.length + open.length + unchecked.length > 0) {
-    lines.push(
-      "## Not reviewed",
-      "",
-      "The verdict and the scores say nothing about these parts.",
-      "",
-      ...result.unreached.map(({ name, reason }) => `- **${plain(name)}:** ${plain(reason)}`),
-      ...open.map(
-        ({ id, situation, status, note }) =>
-          `- **Situation ${id}, ${status}:** ${plain(situation)}. ${plain(note)}`,
-      ),
-      ...(unchecked.length === 0
-        ? []
-        : [
-            `- **Earlier issues not checked:** ${unchecked.map(({ issueId }) => issueId).join(", ")}`,
-          ]),
-      "",
-    );
-  }
+  lines.push(
+    "## Not reviewed",
+    "",
+    "The verdict and the scores say nothing about these parts.",
+    "",
+    "- **Screen readers:** Pioneer reads accessibility data, but no reviewer listened to a screen reader.",
+    ...result.unreached.map(({ name, reason }) => `- **${plain(name)}:** ${plain(reason)}`),
+    ...open.map(
+      ({ id, situation, status, note, missed }) =>
+        `- **Situation ${id}, ${status}:** ${plain(situation)}. ${missed === undefined ? plain(note) : `Not tried: ${plain(missed)}`}`,
+    ),
+    ...(unchecked.length === 0
+      ? []
+      : [
+          `- **Earlier issues not checked:** ${unchecked.map(({ issueId }) => issueId).join(", ")}`,
+        ]),
+    "",
+  );
   if (result.missing.length > 0) {
     lines.push(
       "## What to add",
@@ -160,7 +178,9 @@ export function renderReport(result: UiCritiqueResult): string {
     lines.push("");
   }
   for (const priority of PRIORITIES) {
-    const issues = result.issues.filter((issue) => issue.priority === priority);
+    const issues = result.issues
+      .filter((issue) => issue.priority === priority)
+      .sort((one, other) => Number(one.kind === "choice") - Number(other.kind === "choice"));
     if (issues.length === 0) continue;
     lines.push(`## ${PRIORITY_TITLES[priority]}`, "");
     for (const issue of issues) {
@@ -168,7 +188,13 @@ export function renderReport(result: UiCritiqueResult): string {
       lines.push(
         `### ${issue.id} ${plain(issue.title)}`,
         "",
+        ...(issue.kind === "choice"
+          ? ["*A design choice, not a defect. The owner decides.*", ""]
+          : []),
         `- **Change:** ${plain(issue.change)}`,
+        ...(issue.verifyFirst === undefined
+          ? []
+          : [`- **Check first:** ${plain(issue.verifyFirst)}`]),
         `- **Done when:** ${plain(issue.acceptance)}`,
         `- **Cause:** ${plain(issue.rootCause)}`,
         `- **Basis:** ${issue.severity}, ${issue.confidence}, ${issue.raisedBy.length === 0 ? "found by the director" : `raised by ${issue.raisedBy.join(", ")}`}. ${cite(issue.evidence)}`,
@@ -198,7 +224,7 @@ export function renderReport(result: UiCritiqueResult): string {
   lines.push("## Panel", "");
   for (const seat of result.seats) {
     lines.push(
-      `- **${seat.name}** (${plain(seat.model)}, ${seat.captures} captures): ${plain(seat.review?.summary ?? seat.error ?? "decided the outcome")}`,
+      `- **${seat.name}** (${plain(seat.model)}, ${seat.captures} captures${spent(seat)}): ${plain(seat.review?.summary ?? seat.error ?? "decided the outcome")}`,
       ...(seat.review?.unreached.map(
         ({ name, reason }) => `  - Could not open ${plain(name)}: ${plain(reason)}`,
       ) ?? []),

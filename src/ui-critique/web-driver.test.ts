@@ -32,11 +32,11 @@ const PAGE = `<!doctype html><meta name=viewport content="width=device-width"><t
 <style>body{font:16px/24px sans-serif;background:#fff;color:#000;margin:16px;height:3000px}
 small{color:#aaa}#spin{width:40px;height:40px;background:blue}#spin.go{animation:s 300ms linear infinite alternate}@keyframes s{to{transform:translateX(200px)}}#box{width:80px;height:80px;background:red;transition:transform 200ms}
 #box.on{transform:translateX(150px)}@media(prefers-color-scheme:dark){body{background:#111;color:#eee}}</style>
-<h1>Hello</h1><small>Faint text</small><div style="opacity:.2"><p>Ghost text</p></div><div style="position:relative;height:24px"><i style="position:absolute;inset:0;background:#000"></i><b style="position:relative">Covered text</b></div>
+<h1>Hello</h1><p id=f style="height:24px"></p><small>Faint text</small><div style="opacity:.2"><p>Ghost text</p></div><div style="position:relative;height:24px"><i style="position:absolute;inset:0;background:#000"></i><b style="position:relative">Covered text</b></div>
 <button onclick="document.querySelector('h1').textContent='Pressed'">Press me</button>
 <button onclick="document.querySelector('#spin').classList.add('go')">Spin</button><div id=spin></div><button id=m onclick="document.querySelector('#box').classList.toggle('on')">Move</button><div id=box></div>
 <input aria-label="Name"><input type=password aria-label=Secret value=hunter2><div id=s></div><script>document.querySelector("#s").attachShadow({mode:"open"}).innerHTML="<input type=password aria-label=Shadow value=hunter2>"</script><a href="https://example.com/">Leave</a>
-<p style="margin-top:1500px">Far below</p>`;
+<script>addEventListener("focusin",()=>{f.textContent=document.hasFocus()?"Focused page":"Unfocused page"})</script><p style="margin-top:1500px">Far below</p>`;
 
 describe.skipIf(chrome === undefined)("web driver", () => {
   let server: Server;
@@ -93,6 +93,12 @@ describe.skipIf(chrome === undefined)("web driver", () => {
     await driver.scroll({ point: { x: 200, y: 400 } }, { x: 0, y: 1500 });
     await element("Far below");
     await driver.scroll({ point: { x: 200, y: 400 } }, { x: 0, y: -1500 });
+  }, 20_000);
+
+  it("gives the page the focus, so focus styles show", async () => {
+    await driver.tap(await element("Name"));
+    await driver.key("tab");
+    await element("Focused page");
   }, 20_000);
 
   it("records motion", async () => {

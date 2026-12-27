@@ -48,12 +48,13 @@ pioneer ui-critique \
 - Name faults of a sample or test build with `--known-fault`, so reviewers do not blame the product.
 - For a product on two devices, give `--target` twice.
 - `--reset-data` starts each seat with a clean Android app, on emulators only. `--dark-arg` names a Mac app's launch argument for dark mode.
+- If the app has a server, `--reset-command /absolute/program` resets it before each seat and situation. `--log FILE` offers a log that people of the product can see. Write only a reset program for test data, never one that touches real data.
 - `--project` offers `PRODUCT.md`, `DESIGN.md` and `MOTION.md` to the reviewers. Add screenshots of good reference products with `--reference FILE`. If a reference tool such as Inspicado is connected, save the few screens that match the task and pass those.
 - `--panel quick` runs three seats for a small change. The default runs seven.
 - A device has one screen, so seats take turns. A full panel can take over an hour with the default 15-minute limit per seat. Web seats run three at a time. Run it in the background and wait for the exit code.
 - Do not use the target app or device during the run.
 
-Exit `0` means ship, `1` means changes are recommended or the command was wrong, and `3` means there is no complete decision. Stdout names `report.md` and `result.json`. Report exit `3` as incomplete, and say which seats are missing.
+Exit `0` means ship, `1` means changes are recommended, `2` means the command was wrong, and `3` means there is no complete decision. After `3`, run the same command with `--continue OLD_OUTPUT_DIR` and a new `--output` to repeat only what is missing. Stdout names `report.md` and `result.json`. Report exit `3` as incomplete, and say which seats are missing.
 
 ## Act on the result
 
@@ -64,9 +65,10 @@ If you are building the UI, close the loop:
 1. Read `issues` in `result.json`. Each has a `change`, a `rootCause` and an `acceptance` check. Fix must-fix issues first, at the root cause, in the shared component or token.
 2. Protect everything in `keep`.
 3. Do not turn the result into a list of deletions. Build what `missing` names as well. Do not answer a finding by adding explanatory text.
-4. Treat the critique as advice. If an issue conflicts with a documented decision or a user instruction, keep the decision and tell the user.
-5. Rebuild, then run again with `--previous /absolute/result.json`. The director tests every earlier acceptance check and reports it in `recheck`.
-6. Stop when the verdict is `ship`, or after two rounds. Then give the user what remains. More rounds mostly trade one taste for another.
+4. Ask the user about issues whose `kind` is `choice`. If an issue has `verifyFirst`, check that against the code and the design before you build it.
+5. Treat the critique as advice. If an issue conflicts with a documented decision or a user instruction, keep the decision and tell the user.
+6. Rebuild, then run again with `--previous /absolute/result.json`. The director tests every earlier acceptance check and reports it in `recheck`.
+7. Stop when the verdict is `ship`, or after two rounds. Then give the user what remains. More rounds mostly trade one taste for another.
 
 Record lasting decisions in `DESIGN.md` or `MOTION.md` only with the user's approval, because later critiques treat them as intent.
 

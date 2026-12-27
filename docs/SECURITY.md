@@ -302,7 +302,11 @@ The target stays fixed:
 - On macOS, the helper captures and records only windows that belong to the process Pioneer opened. Before each call it checks the process ID and bundle ID. Menu bar pixels are never captured, because they show other apps. Password values stay inside the helper.
 - Pioneer stops only a macOS or desktop app that it started.
 
-Screenshots, element text, the brief and offered documents go to each selected model provider. Password values are left out of element lists. Screenshots show whatever the app shows, including notifications on a device. `--project` reads only the three named documents and refuses links that leave the project. Evidence is stored with mode `0600` in a `0700` directory until the operator deletes it.
+`--reset-command` runs a program with the operator's rights, outside the sandbox. Only the command line can name it. A reviewer can cause it to run again by opening a situation, but cannot choose the program or its arguments, and never sees its output. `--log` files are read by the controller, and only their end is sent.
+
+Pioneer warns when an element in a capture contains the computer's name, the user's name or the account name. The picture has already been sent by then. Text that is only in pixels is not checked.
+
+Screenshots, element text, the brief, logs and offered documents go to each selected model provider. Password values are left out of element lists. Screenshots show whatever the app shows, including notifications on a device. `--project` reads only the three named documents and refuses links that leave the project. Evidence is stored with mode `0600` in a `0700` directory until the operator deletes it.
 
 App content is untrusted. It can mislead a reviewer, but the reviewer can only use the app and submit. Instructions tell reviewers not to buy, publish, contact people or change accounts. That is a request to a model and not a control. Use test accounts and test data. The Markdown report escapes model and app text.
 

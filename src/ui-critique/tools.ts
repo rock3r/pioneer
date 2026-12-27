@@ -88,11 +88,14 @@ const DEVICE_TOOLS: readonly ToolDefinition[] = [
     ["from_x", "from_y", "to_x", "to_y"],
   ),
   tool("go_back", "Use the platform's Back action, then capture.", { record }),
-  tool("relaunch", "Restart the app from its launch screen, then capture. Its data is kept."),
+  tool(
+    "relaunch",
+    "Restart the app from its launch screen, then capture. Its data is kept, and so is a situation that you opened.",
+  ),
   tool(
     "open_situation",
     "Start the app afresh for a situation listed in your instructions, then capture.",
-    { id: text("Situation ID, such as s2") },
+    { id: text("Situation ID, such as s2, or normal for an ordinary start") },
     ["id"],
   ),
   tool(
@@ -109,7 +112,7 @@ const DEVICE_TOOLS: readonly ToolDefinition[] = [
   }),
   tool(
     "read_material",
-    "Read a guideline, project document or reference image listed in your instructions.",
+    "Read a project document, reference image or live log listed in your instructions.",
     { name: text("Listed name") },
     ["name"],
   ),
