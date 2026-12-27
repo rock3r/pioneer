@@ -8,7 +8,7 @@ Start the build you want judged and fill it with test data. Reviewers can press 
 
 | App | Install | Target |
 | --- | --- | --- |
-| Website | Chrome or Chromium | `http://localhost:3000` |
+| Website, also with a self-signed certificate on `localhost` | Chrome or Chromium | `http://localhost:3000` |
 | Android | `adb`, a running emulator, `ffmpeg`, and ideally the [`android` CLI](https://developer.android.com/tools/agents/android-cli) | `android:com.example.app` |
 | iOS | Xcode, a booted simulator, [AXe](https://github.com/cameroncooke/AXe), `ffmpeg` | `ios:com.example.App` |
 | Native macOS | Xcode or its command line tools, `ffmpeg` | `macos:com.example.App` or `macos:/path/to/Name.app` |

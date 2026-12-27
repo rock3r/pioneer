@@ -38,7 +38,7 @@ The format follows [clanker-uxr-panel](https://github.com/rock3r/clanker-uxr-pan
 | `personas.ts`, `guidelines.ts`, `prompts.ts` | Seats, platform and craft rules, and prompts |
 | `runner.ts`, `report.ts`, `actor.ts`, `command.ts` | Orchestration, Markdown report, sandboxed actor and CLI |
 
-The web driver reports a contrast ratio only when it can establish the backdrop from solid ancestor colors. Behind images, translucency or overlapping content it says that contrast is not measurable, and reviewers judge the pixels.
+A fresh start clears the site's cookies and storage. The web driver reports a contrast ratio only when it can establish the backdrop from solid ancestor colors. Behind images, translucency or overlapping content it says that contrast is not measurable, and reviewers judge the pixels.
 
 ## Coverage
 

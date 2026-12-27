@@ -1,13 +1,22 @@
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { UiDriver } from "./driver.js";
 import { analyzeMotion } from "./motion.js";
 import { decodePng } from "./png.js";
-import { contrastRatio, createWebDriver, findChrome, parseColor } from "./web-driver.js";
+import {
+  contrastRatio,
+  createWebDriver,
+  findChrome,
+  localCertificatePin,
+  parseColor,
+} from "./web-driver.js";
 
 describe("contrast", () => {
   it("matches WCAG reference values", () => {
@@ -142,4 +151,56 @@ describe.skipIf(chrome === undefined)("web driver", () => {
     },
     90_000,
   );
+});
+
+/** Self-signed, as a local development or home server makes it. */
+function selfSigned(): { key: Buffer; cert: Buffer } | undefined {
+  const folder = mkdtempSync(path.join(tmpdir(), "pioneer-cert-"));
+  try {
+    const [key, cert] = [path.join(folder, "key.pem"), path.join(folder, "cert.pem")];
+    const request = ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"];
+    execFileSync("openssl", [...request, "-subj", "/CN=local", "-keyout", key, "-out", cert], {
+      stdio: "ignore",
+    });
+    return { key: readFileSync(key), cert: readFileSync(cert) };
+  } catch {
+    return undefined;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+const identity = chrome === undefined ? undefined : selfSigned();
+
+describe.skipIf(identity === undefined)("web driver with a local HTTPS server", () => {
+  it("accepts the server's own certificate and forgets the visitor on a fresh start", async () => {
+    const server = createSecureServer(identity ?? {}, (request, response) => {
+      const known = request.headers.cookie?.includes("seen=1") === true;
+      response.setHeader("content-type", "text/html");
+      response.setHeader("set-cookie", "seen=1; Secure; HttpOnly; Path=/");
+      response.end(`<!doctype html><title>Hub</title><h1>${known ? "Back" : "New"}</h1>
+<p id=p></p><script>p.textContent="Visit "+(sessionStorage.n=Number(sessionStorage.n||0)+1)</script>`);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const secure = await createWebDriver({ url: `https://127.0.0.1:${port}/` });
+    const names = async () => (await secure.capture()).elements.map(({ name }) => name);
+    try {
+      await secure.launch();
+      expect(await names()).toEqual(expect.arrayContaining(["New", "Visit 1"]));
+      await secure.launch();
+      expect(await names()).toEqual(expect.arrayContaining(["Back", "Visit 2"]));
+      await secure.launch({ fresh: true });
+      expect(await names()).toEqual(expect.arrayContaining(["New", "Visit 1"]));
+    } finally {
+      await secure.close();
+      server.close();
+    }
+  }, 60_000);
+
+  it("pins only certificates of this computer", async () => {
+    expect(await localCertificatePin(new URL("https://example.com/"))).toBeUndefined();
+    expect(await localCertificatePin(new URL("https://192.168.1.2/"))).toBeUndefined();
+    expect(await localCertificatePin(new URL("http://127.0.0.1/"))).toBeUndefined();
+  });
 });
