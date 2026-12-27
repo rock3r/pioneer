@@ -8,7 +8,7 @@ Start the build you want judged and fill it with test data. Reviewers can press 
 
 | App | Install | Target |
 | --- | --- | --- |
-| Website | Chrome or Chromium | `http://localhost:3000` |
+| Website, also with a self-signed certificate on `localhost` | Chrome or Chromium | `http://localhost:3000` |
 | Android | `adb`, a running emulator, `ffmpeg`, and ideally the [`android` CLI](https://developer.android.com/tools/agents/android-cli) | `android:com.example.app` |
 | iOS | Xcode, a booted simulator, [AXe](https://github.com/cameroncooke/AXe), `ffmpeg` | `ios:com.example.App` |
 | Native macOS | Xcode or its command line tools, `ffmpeg` | `macos:com.example.App` or `macos:/path/to/Name.app` |
@@ -63,9 +63,19 @@ pioneer ui-critique --target macos:/path/to/Name.app --model provider/model \
 
 If your product runs on two devices, give `--target` twice. Reviewers can then follow a flow from the Mac to the phone and back.
 
+If your app has a server, give Pioneer a program that resets it, so every reviewer finds the same state. If people must read something in a log, offer the log:
+
+```bash
+  --reset-command /absolute/path/reset-server.sh --log /absolute/path/server.log
+```
+
+The program runs before each reviewer and each situation. It gets the text of the situation in `PIONEER_SITUATION`.
+
 ## Use the result
 
 Open `report.md`. Start with "Not reviewed": the verdict says nothing about those parts. "Screens" lists the weakest screens first, and "What to add" says what the product lacks. Each issue names the change, its cause, the captures that show it and a check that tells you when it is done. The panel is made of models, so treat the report as a sharp second opinion. It does not replace testing with people.
+
+Some issues are marked as a design choice. Those are for you to decide. If an issue says "Check first", check that assumption before anybody builds the change: reviewers see only the screens.
 
 After you make changes, check them against the first critique:
 
@@ -78,7 +88,8 @@ The new report starts with the state of each earlier issue.
 
 ## If something goes wrong
 
-- **Exit code 3** means a reviewer or the decision is missing. The report names it. A slow model may need `--timeout-minutes 30`.
+- **Exit code 3** means a reviewer or the decision is missing. The report names it. Run the same command again, also after you stopped a run yourself, with `--continue` and the old output directory, and Pioneer repeats only what is missing. A slow model may need `--timeout-minutes 30`.
+- **"Private names"** in the warnings means that a picture shows the name of your computer or your user. Use a test account, and check the pictures before you share the report.
 - **`UI_CRITIQUE_MODEL_BLIND`** means the model cannot see images. Choose another one.
 - **`UI_CRITIQUE_RESTORE_FAILED`** names device settings that Pioneer changed and could not put back.
 - **`UI_CRITIQUE_WINDOW_SIZE_CHANGED`** names Mac windows that a reviewer resized and then closed. Your copy of the app may open them at another size. The critique itself is not affected.

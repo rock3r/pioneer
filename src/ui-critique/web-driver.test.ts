@@ -1,13 +1,24 @@
 import { execFileSync } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
+import path from "node:path";
+import { createSecureContext } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { UiDriver } from "./driver.js";
 import { analyzeMotion } from "./motion.js";
 import { decodePng } from "./png.js";
-import { contrastRatio, createWebDriver, findChrome, parseColor } from "./web-driver.js";
+import {
+  contrastRatio,
+  createWebDriver,
+  findChrome,
+  localCertificatePin,
+  parseColor,
+} from "./web-driver.js";
 
 describe("contrast", () => {
   it("matches WCAG reference values", () => {
@@ -23,11 +34,11 @@ const PAGE = `<!doctype html><meta name=viewport content="width=device-width"><t
 <style>body{font:16px/24px sans-serif;background:#fff;color:#000;margin:16px;height:3000px}
 small{color:#aaa}#spin{width:40px;height:40px;background:blue}#spin.go{animation:s 300ms linear infinite alternate}@keyframes s{to{transform:translateX(200px)}}#box{width:80px;height:80px;background:red;transition:transform 200ms}
 #box.on{transform:translateX(150px)}@media(prefers-color-scheme:dark){body{background:#111;color:#eee}}</style>
-<h1>Hello</h1><small>Faint text</small><div style="opacity:.2"><p>Ghost text</p></div><div style="position:relative;height:24px"><i style="position:absolute;inset:0;background:#000"></i><b style="position:relative">Covered text</b></div>
+<h1>Hello</h1><p id=f style="height:24px"></p><small>Faint text</small><div style="opacity:.2"><p>Ghost text</p></div><div style="position:relative;height:24px"><i style="position:absolute;inset:0;background:#000"></i><b style="position:relative">Covered text</b></div>
 <button onclick="document.querySelector('h1').textContent='Pressed'">Press me</button>
 <button onclick="document.querySelector('#spin').classList.add('go')">Spin</button><div id=spin></div><button id=m onclick="document.querySelector('#box').classList.toggle('on')">Move</button><div id=box></div>
 <input aria-label="Name"><input type=password aria-label=Secret value=hunter2><div id=s></div><script>document.querySelector("#s").attachShadow({mode:"open"}).innerHTML="<input type=password aria-label=Shadow value=hunter2>"</script><a href="https://example.com/">Leave</a>
-<p style="margin-top:1500px">Far below</p>`;
+<script>addEventListener("focusin",()=>{f.textContent=document.hasFocus()?"Focused page":"Unfocused page"})</script><p style="margin-top:1500px">Far below</p>`;
 
 describe.skipIf(chrome === undefined)("web driver", () => {
   let server: Server;
@@ -86,6 +97,12 @@ describe.skipIf(chrome === undefined)("web driver", () => {
     await driver.scroll({ point: { x: 200, y: 400 } }, { x: 0, y: -1500 });
   }, 20_000);
 
+  it("gives the page the focus, so focus styles show", async () => {
+    await driver.tap(await element("Name"));
+    await driver.key("tab");
+    await element("Focused page");
+  }, 20_000);
+
   it("records motion", async () => {
     const target = await element("Move");
     const frames = await driver.record(async () => await driver.tap(target));
@@ -142,4 +159,75 @@ describe.skipIf(chrome === undefined)("web driver", () => {
     },
     90_000,
   );
+});
+
+/** Self-signed, as a local development or home server makes it. */
+function selfSigned(): { key: Buffer; cert: Buffer } | undefined {
+  const folder = mkdtempSync(path.join(tmpdir(), "pioneer-cert-"));
+  try {
+    const [key, cert] = [path.join(folder, "key.pem"), path.join(folder, "cert.pem")];
+    const request = ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"];
+    execFileSync("openssl", [...request, "-subj", "/CN=local", "-keyout", key, "-out", cert], {
+      stdio: "ignore",
+    });
+    return { key: readFileSync(key), cert: readFileSync(cert) };
+  } catch {
+    return undefined;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+const identity = chrome === undefined ? undefined : selfSigned();
+
+describe.skipIf(identity === undefined)("web driver with a local HTTPS server", () => {
+  it("accepts the server's own certificate and forgets the visitor on a fresh start", async () => {
+    const server = createSecureServer(identity ?? {}, (request, response) => {
+      const known = request.headers.cookie?.includes("seen=1") === true;
+      response.setHeader("content-type", "text/html");
+      response.setHeader("set-cookie", "seen=1; Secure; HttpOnly; Path=/");
+      response.end(`<!doctype html><title>Hub</title><h1>${known ? "Back" : "New"}</h1>
+<p id=p></p><script>p.textContent="Visit "+(sessionStorage.n=Number(sessionStorage.n||0)+1)</script>`);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const secure = await createWebDriver({ url: `https://127.0.0.1:${port}/` });
+    const names = async () => (await secure.capture()).elements.map(({ name }) => name);
+    try {
+      await secure.launch();
+      expect(await names()).toEqual(expect.arrayContaining(["New", "Visit 1"]));
+      await secure.launch();
+      expect(await names()).toEqual(expect.arrayContaining(["Back", "Visit 2"]));
+      await secure.launch({ fresh: true });
+      expect(await names()).toEqual(expect.arrayContaining(["New", "Visit 1"]));
+    } finally {
+      await secure.close();
+      server.close();
+    }
+  }, 60_000);
+
+  it("reads the certificate that the server has for this host name", async () => {
+    const named = selfSigned();
+    const server = createSecureServer({
+      ...identity,
+      SNICallback: (_name, done) => done(null, createSecureContext(named)),
+    });
+    await new Promise<void>((resolve) => server.listen(0, "localhost", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const key = new X509Certificate(named?.cert ?? "").publicKey;
+      const pin = createHash("sha256").update(key.export({ type: "spki", format: "der" }));
+      expect(await localCertificatePin(new URL(`https://localhost:${port}/`))).toBe(
+        pin.digest("base64"),
+      );
+    } finally {
+      server.close();
+    }
+  }, 20_000);
+
+  it("pins only certificates of this computer", async () => {
+    expect(await localCertificatePin(new URL("https://example.com/"))).toBeUndefined();
+    expect(await localCertificatePin(new URL("https://192.168.1.2/"))).toBeUndefined();
+    expect(await localCertificatePin(new URL("http://127.0.0.1/"))).toBeUndefined();
+  });
 });

@@ -1,9 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { accessSync, constants } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { connect as connectTls } from "node:tls";
 import { isRecord } from "../deep-review/validate.js";
 import {
   type Bounds,
@@ -421,6 +423,42 @@ async function stopRemaining(child: ChildProcess): Promise<void> {
   }
 }
 
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The public key of a server on this computer, in the form that Chrome accepts as an exception.
+ * Local servers often sign their own certificate. Every other host must have a trusted one.
+ */
+export async function localCertificatePin(target: URL): Promise<string | undefined> {
+  if (target.protocol !== "https:" || !LOOPBACK.has(target.hostname)) return undefined;
+  return await new Promise((resolve) => {
+    const socket = connectTls({
+      host: target.hostname.replace(/^\[|\]$/g, ""),
+      port: Number(target.port || 443),
+      // Chrome names the host too, and a server can choose its certificate by that. IPs have no name.
+      ...(target.hostname === "localhost" ? { servername: target.hostname } : {}),
+      // Only the certificate is read here. Nothing is sent.
+      rejectUnauthorized: false,
+    });
+    const finish = (pin?: string): void => {
+      socket.destroy();
+      resolve(pin);
+    };
+    socket.setTimeout(5000, () => finish());
+    socket.once("error", () => finish());
+    socket.once("secureConnect", () => {
+      const key = socket.getPeerX509Certificate()?.publicKey;
+      finish(
+        key === undefined
+          ? undefined
+          : createHash("sha256")
+              .update(key.export({ type: "spki", format: "der" }))
+              .digest("base64"),
+      );
+    });
+  });
+}
+
 export async function createWebDriver(options: WebDriverOptions): Promise<UiDriver> {
   let target: URL;
   try {
@@ -441,6 +479,7 @@ export async function createWebDriver(options: WebDriverOptions): Promise<UiDriv
       "Chrome or Chromium is not installed. Set CHROME_PATH to its executable.",
     );
   }
+  const pin = await localCertificatePin(target);
   const profile = await mkdtemp(path.join(os.tmpdir(), "pioneer-chrome-"));
   const child: ChildProcess = spawn(
     executable,
@@ -458,6 +497,7 @@ export async function createWebDriver(options: WebDriverOptions): Promise<UiDriv
       "--mute-audio",
       "--password-store=basic",
       "--use-mock-keychain",
+      ...(pin === undefined ? [] : [`--ignore-certificate-errors-spki-list=${pin}`]),
       "about:blank",
     ],
     {
@@ -502,7 +542,8 @@ async function connect(
   const page = async (
     method: string,
     params: Readonly<Record<string, unknown>> = {},
-  ): Promise<Record<string, unknown>> => await tools.send(method, params, session);
+    timeoutMs?: number,
+  ): Promise<Record<string, unknown>> => await tools.send(method, params, session, timeoutMs);
 
   const notes: string[] = [];
   let viewport: Viewport = "expanded";
@@ -571,6 +612,8 @@ async function connect(
   await page("Page.enable");
   await page("DOM.enable");
   await page("Accessibility.enable");
+  // A headless page never has the focus by itself, and would hide focus rings.
+  await page("Emulation.setFocusEmulationEnabled", { enabled: true });
   await page("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] });
   await tools.send("Target.setDiscoverTargets", { discover: true });
   await tools.send("Browser.setDownloadBehavior", { behavior: "deny" });
@@ -614,7 +657,11 @@ async function connect(
       back: true,
       motion: true,
     },
-    async launch() {
+    async launch(start) {
+      if (start?.fresh === true) {
+        await evaluate("try { sessionStorage.clear() } catch {}");
+        await page("Storage.clearDataForOrigin", { origin: target.origin, storageTypes: "all" });
+      }
       let stop = (): void => {};
       const loaded = new Promise<void>((resolve) => {
         stop = tools.onEvent((method, _params, source) => {
@@ -622,7 +669,7 @@ async function connect(
         });
       });
       try {
-        const result = await page("Page.navigate", { url: target.href });
+        const result = await page("Page.navigate", { url: target.href }, 60_000);
         if (typeof result.errorText === "string" && result.errorText) {
           throw new UiDriverError(
             "UI_CRITIQUE_TARGET_UNAVAILABLE",

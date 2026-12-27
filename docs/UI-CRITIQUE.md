@@ -36,9 +36,10 @@ The format follows [clanker-uxr-panel](https://github.com/rock3r/clanker-uxr-pan
 | `gateway.ts` | Authenticated loopback endpoint for one seat |
 | `contract.ts` | Parsers and schemas for reviews, decisions and earlier results |
 | `personas.ts`, `guidelines.ts`, `prompts.ts` | Seats, platform and craft rules, and prompts |
+| `earlier-run.ts` | Reads the finished reviews of a run that is continued |
 | `runner.ts`, `report.ts`, `actor.ts`, `command.ts` | Orchestration, Markdown report, sandboxed actor and CLI |
 
-The web driver reports a contrast ratio only when it can establish the backdrop from solid ancestor colors. Behind images, translucency or overlapping content it says that contrast is not measurable, and reviewers judge the pixels.
+A fresh start clears the site's cookies and storage. The web driver reports a contrast ratio only when it can establish the backdrop from solid ancestor colors. Behind images, translucency or overlapping content it says that contrast is not measurable, and reviewers judge the pixels.
 
 ## Coverage
 
@@ -47,6 +48,24 @@ The web driver reports a contrast ratio only when it can establish the backdrop 
 `--known-fault` names a fault of the build under test. Every seat and the director are told not to report it or let it lower a score.
 
 The report starts with what nobody reviewed: screens that could not be opened, situations that were not fully covered and earlier issues that were not checked. The JSON summary on stdout repeats them under `notReviewed`. They do not change `status`, which says only whether every seat finished.
+
+`covered` means that the seat did every step the situation names and tried its controls. Otherwise the entry is `partly`, and `missed` says what was left out. The parser refuses `covered` together with `missed`. It cannot detect a seat that leaves something out and does not say so.
+
+After `open_situation`, `relaunch` keeps the launch arguments, and its reply says so. `open_situation` with `normal` starts the app without them.
+
+## State behind the app
+
+A fresh start clears the app, but not its server. `--reset-command` names a program that Pioneer runs before each seat and each situation. `PIONEER_SITUATION` holds the text of the situation, or nothing. If the program fails, so does the start. Seats then take turns, also on the web.
+
+`--log` offers a log that people of the product can see, such as one that prints a setup code. Reviewers get its last 16 KiB, read again at each call.
+
+## Interrupted runs
+
+If the target does not start, Pioneer tries once more. Pioneer saves each finished review in `progress.json`, so they survive when the run is stopped. `--continue DIR` takes the finished reviews and pictures of an earlier run into a new output directory and runs only the missing seats and the director. The targets, launch arguments, panel and situations must be the same. `progress.json` holds only a hash of them, because URLs and arguments can contain secrets.
+
+## Reading the decision
+
+Each issue has a `kind`. A `defect` fails, misleads or breaks a rule. A `choice` rests on taste, and the owner decides. `verifyFirst` names an assumption to check before a change that touches security, privacy, data or a protocol, because reviewers see only screens.
 
 Seats score each screen by itself, and the report lists the weakest first. The `identity` seat looks for what is missing instead of what to remove, and the director must name at least one thing to add.
 

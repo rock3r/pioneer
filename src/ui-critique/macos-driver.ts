@@ -137,7 +137,8 @@ export function parseMacosNodes(input: unknown, frame: UiElement["bounds"]): rea
     if (!name && !interactive && !scrollable) return [];
     const checkable = role === "AXCheckBox" || role === "AXRadioButton";
     const value =
-      checkable || role === "AXStaticText"
+      // Text without a label is its own name. Text with one, such as "Address", also has a value.
+      checkable || (role === "AXStaticText" && text(node.value) === name)
         ? ""
         : typeof node.value === "number"
           ? String(round(node.value))

@@ -187,6 +187,25 @@ export interface ResumeReviewRequest {
   readonly controllerScratchBase?: string;
 }
 
+/** Adds what the provider reported for one model answer. */
+function addUsage(
+  total: { inputTokens: number; outputTokens: number; cachedTokens: number; cost: number },
+  message: unknown,
+): void {
+  if (!isAssistantMessage(message)) return;
+  const reported = (message as { usage?: unknown }).usage;
+  if (typeof reported !== "object" || reported === null) return;
+  const count = (source: object, field: string): number => {
+    const value = (source as Record<string, unknown>)[field];
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+  };
+  total.inputTokens += count(reported, "input") + count(reported, "cacheWrite");
+  total.outputTokens += count(reported, "output");
+  total.cachedTokens += count(reported, "cacheRead");
+  const cost = (reported as { cost?: unknown }).cost;
+  if (typeof cost === "object" && cost !== null) total.cost += count(cost, "total");
+}
+
 /** Pi marks an image in a message this way. */
 const IMAGE_MARK = /"type"\s*:\s*"image"/;
 const WINDOWS_WARNING =
@@ -1236,12 +1255,14 @@ export async function runReviewRpc(
       if (error === undefined) {
         recordWorkLog("pi_rpc_completed", {
           reportBytes: Buffer.byteLength(report.trim()),
+          ...usageDetails(),
           rpcBytes: stdoutBytes,
           rpcLimitBytes: maxRpcOutputBytes,
           stderrBytes,
         });
       } else {
         recordWorkLog("pi_rpc_failed", {
+          ...usageDetails(),
           ...workLogDiagnosticSummary(error.message),
           rpcBytes: stdoutBytes,
           rpcLimitBytes: maxRpcOutputBytes,
@@ -1296,6 +1317,9 @@ export async function runReviewRpc(
       timeoutMs,
     });
     let imageBytes = 0;
+    const usage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, cost: 0 };
+    const usageDetails = (): Record<string, unknown> =>
+      usage.outputTokens > 0 ? { usage: { ...usage } } : {};
     /** Text since the last line break. A line with images arrives in hundreds of parts. */
     let partial: string[] = [];
     let partialLength = 0;
@@ -1391,6 +1415,7 @@ export async function runReviewRpc(
           }
         }
         if (record.type === "message_end") {
+          addUsage(usage, record.message);
           if (isAssistantMessage(record.message)) finalReport = assistantText(record.message) ?? "";
           recordAssistantFailure(
             record.message,

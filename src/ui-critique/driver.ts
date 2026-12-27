@@ -107,6 +107,8 @@ export interface UiDriver {
 export interface UiDriverSource {
   /** True when each reviewer can have an independent instance at the same time. */
   readonly concurrent: boolean;
+  /** Tells targets apart exactly. It can hold secrets, so it is only ever stored as a hash. */
+  readonly identity?: string;
   open(): Promise<UiDriver>;
 }
 

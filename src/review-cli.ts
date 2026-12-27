@@ -98,7 +98,13 @@ async function main(): Promise<void> {
       return;
     }
     if (subcommand === "ui-critique") {
-      process.exitCode = await runUiCritiqueCli(rawArgs);
+      try {
+        process.exitCode = await runUiCritiqueCli(rawArgs);
+      } catch (error) {
+        // 1 means that a finished critique recommends changes, so a failure must differ from it.
+        process.stderr.write(`${cliErrorMessage(error)}\n`);
+        process.exitCode = error instanceof CliUsageError ? 2 : 3;
+      }
       return;
     }
     if (subcommand === "github") {

@@ -462,7 +462,7 @@ pioneer ui-critique --target macos:/path/Name.app --target android:com.example.a
 
 Without `--output`, results go to a private `ui-critiques` directory beside Pioneer's review logs. Pioneer does not prune it. An explicit `--output` directory must not exist. `[PIONEER_UI_CRITIQUE] ABSOLUTE_PATH` on stderr names the directory at the start. Stdout holds a JSON summary. Its `notReviewed` lists the screens, situations and earlier issues that nobody checked.
 
-Exit codes are `0` for a complete `ship` verdict, `1` for recommended changes or a usage error, and `3` when a seat or the decision is missing. Windows stops before launch.
+Exit codes are `0` for a complete `ship` verdict, `1` for recommended changes, `2` for a wrong command, and `3` when a seat or the decision is missing or the run failed. `--continue DIR` finishes an earlier run without repeating its finished seats. Windows stops before launch.
 
 ## `pioneer deep-review`
 

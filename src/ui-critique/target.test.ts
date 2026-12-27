@@ -77,4 +77,13 @@ describe("critique sources", () => {
     const phone = parseTarget("android:app.test@R5CX");
     await expect(critiqueSource([phone], { resetData: true })).rejects.toThrow(/emulator only/);
   });
+
+  it("tells targets apart by query and by second target", async () => {
+    const at = async (...urls: string[]) => (await critiqueSource(urls.map(parseTarget))).identity;
+    expect(await at("http://localhost:1/?t=a")).toBe(await at("http://localhost:1/?t=a"));
+    expect(await at("http://localhost:1/?t=a")).not.toBe(await at("http://localhost:1/?t=b"));
+    expect(await at("http://localhost:1/", "http://localhost:2/")).not.toBe(
+      await at("http://localhost:1/", "http://localhost:3/"),
+    );
+  });
 });

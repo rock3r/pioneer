@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { registerManagedTempPaths } from "../../test/support/temp-dir.js";
 import type { UiCapture, UiDriver, UiElement } from "./driver.js";
@@ -202,5 +203,59 @@ describe("critique session", () => {
     expect(seen.text).toMatch(/0 calls left/);
     expect((await subject.call("look", {})).isError).toBe(true);
     expect((await subject.call("read_material", { name: "DESIGN.md" })).text).toContain("teal");
+  });
+
+  it("shows a pairing link whole but shortens long prose", async () => {
+    const { driver } = fakeDriver();
+    const link = `headroom://pair?${"a1b2".repeat(80)}`;
+    const element = {
+      role: "StaticText",
+      bounds: { x: 0, y: 0, width: 100, height: 20 },
+      interactive: false,
+      states: [],
+    };
+    const { session: subject } = await session({
+      ...driver,
+      capture: async () => ({
+        ...(await driver.capture()),
+        elements: [
+          { ...element, name: link },
+          { ...element, name: "word ".repeat(80) },
+        ],
+      }),
+    });
+    const { text } = await subject.call("look", {});
+    expect(text).toContain(link);
+    expect(text).not.toContain("word ".repeat(40));
+  });
+
+  it("says which situation a relaunch keeps, and offers an ordinary start", async () => {
+    const { calls, driver } = fakeDriver();
+    const steps: object[] = [];
+    const { session: subject } = await session(driver, {
+      situations: [{ id: "s1", text: "Offline", arguments: ["--offline"] }],
+      onStep: (step) => steps.push(step),
+    });
+    expect((await subject.call("relaunch", {})).text).not.toContain("situation");
+    await subject.call("open_situation", { id: "s1" });
+    expect((await subject.call("relaunch", {})).text).toMatch(/still in situation s1.*normal/);
+    await subject.call("open_situation", { id: "normal" });
+    expect(calls.at(-1)).toEqual(["launch", { fresh: true, arguments: [] }]);
+    await subject.call("tap", { ref: "e1" });
+    expect(steps.at(-1)).toMatchObject({ tool: "tap", target: "button Save" });
+  });
+
+  it("reads a log again each time", async () => {
+    const { driver } = fakeDriver();
+    const file = path.join(await createTempDir("ui-critique-log-"), "hub.log");
+    await writeFile(file, "code 1");
+    const { session: subject } = await session(driver, {
+      materials: new Map([["hub.log", { kind: "log", file }]]),
+    });
+    expect((await subject.call("read_material", { name: "hub.log" })).text).toContain("code 1");
+    await writeFile(file, `${"old line\n".repeat(20_000)}code 2`);
+    const { text } = await subject.call("read_material", { name: "hub.log" });
+    expect(text).toContain("code 2");
+    expect(text.length).toBeLessThan(100_000);
   });
 });

@@ -80,6 +80,7 @@ export function pairSources(first: Source, second: Source): Source {
   return {
     platform: first.platform,
     concurrent: first.concurrent && second.concurrent,
+    identity: JSON.stringify([first.identity, second.identity]),
     async open() {
       const one = await first.open();
       try {
