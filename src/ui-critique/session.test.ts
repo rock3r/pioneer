@@ -203,4 +203,28 @@ describe("critique session", () => {
     expect((await subject.call("look", {})).isError).toBe(true);
     expect((await subject.call("read_material", { name: "DESIGN.md" })).text).toContain("teal");
   });
+
+  it("shows a pairing link whole but shortens long prose", async () => {
+    const { driver } = fakeDriver();
+    const link = `headroom://pair?${"a1b2".repeat(80)}`;
+    const element = {
+      role: "StaticText",
+      bounds: { x: 0, y: 0, width: 100, height: 20 },
+      interactive: false,
+      states: [],
+    };
+    const { session: subject } = await session({
+      ...driver,
+      capture: async () => ({
+        ...(await driver.capture()),
+        elements: [
+          { ...element, name: link },
+          { ...element, name: "word ".repeat(80) },
+        ],
+      }),
+    });
+    const { text } = await subject.call("look", {});
+    expect(text).toContain(link);
+    expect(text).not.toContain("word ".repeat(40));
+  });
 });

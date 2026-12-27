@@ -86,8 +86,12 @@ const LOW_CALLS = 25;
 /** Reading is cheap and must stay possible while a seat prepares its submission. */
 const FREE_TOOLS = new Set(["read_material", "view_evidence"]);
 
-function clean(value: string, limit: number): string {
+/** Codes and links must arrive whole, because a reviewer may have to type them elsewhere. */
+const TOKEN_LIMIT = 1000;
+
+function clean(value: string, shortLimit: number): string {
   const flat = value.replace(/\s+/g, " ").trim();
+  const limit = /\s/.test(flat) ? shortLimit : TOKEN_LIMIT;
   return JSON.stringify(flat.length > limit ? `${flat.slice(0, limit)}…` : flat);
 }
 
